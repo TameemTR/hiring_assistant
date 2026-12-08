@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 from app.integrations.llm.base import LLMResponse, ToolCall, ToolSpec
@@ -29,15 +30,16 @@ class MockLLMClient:
         name = self._pick_tool(question.lower())
         if tools and name:
             call_id = "mock-call-1"
+            arguments = {"query": question[:300]} if name == "search_policies" else {}
             return LLMResponse(
                 text="",
-                tool_calls=[ToolCall(call_id=call_id, name=name, arguments={})],
+                tool_calls=[ToolCall(call_id=call_id, name=name, arguments=arguments)],
                 output_items=[
                     {
                         "type": "function_call",
                         "call_id": call_id,
                         "name": name,
-                        "arguments": "{}",
+                        "arguments": json.dumps(arguments),
                     }
                 ],
             )
@@ -47,6 +49,8 @@ class MockLLMClient:
 
     @staticmethod
     def _pick_tool(question: str) -> str | None:
+        if "policy" in question:
+            return "search_policies"
         if "how many" in question or "pipeline" in question:
             return "get_job_pipeline_stats"
         if "applicant" in question or "candidate" in question:

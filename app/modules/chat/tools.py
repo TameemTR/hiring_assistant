@@ -4,10 +4,12 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from app.integrations.embeddings.base import EmbeddingError
 from app.integrations.llm.base import ToolSpec
 from app.modules.applications.models import ApplicationStatus
 from app.modules.applications.services import ApplicationService
 from app.modules.auth.models import User, UserRole
+from app.modules.knowledge.services import KnowledgeService
 
 ALLOWED_ROLES = {UserRole.ADMIN, UserRole.RECRUITER}
 
@@ -21,6 +23,10 @@ class SearchApplicationsArgs(BaseModel):
 
 class PipelineStatsArgs(BaseModel):
     job_title: str | None = None
+
+
+class SearchPoliciesArgs(BaseModel):
+    query: str = Field(min_length=3, max_length=300)
 
 
 TOOLS = [
@@ -65,11 +71,29 @@ TOOLS = [
             },
         },
     ),
+    ToolSpec(
+        name="search_policies",
+        description=(
+            "Search the company's hiring policy documents. Returns the most relevant "
+            "sections, or found=false when the policy does not cover the question."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "A short question in English.",
+                },
+            },
+            "required": ["query"],
+        },
+    ),
 ]
 
 
 async def execute_tool(
     applications: ApplicationService,
+    knowledge: KnowledgeService,
     user: User,
     name: str,
     arguments: dict[str, Any],
@@ -86,6 +110,12 @@ async def execute_tool(
             args = PipelineStatsArgs.model_validate(arguments)
             stats = await applications.pipeline_stats(job_title=args.job_title)
             return {"jobs": [s.model_dump(mode="json") for s in stats]}
+        if name == "search_policies":
+            args = SearchPoliciesArgs.model_validate(arguments)
+            found = await knowledge.search(args.query)
+            return found.model_dump(mode="json")
+    except EmbeddingError as exc:
+        return {"error": exc.message}
     except ValidationError:
         return {"error": f"Invalid arguments for {name}."}
     return {"error": f"Unknown tool: {name}"}

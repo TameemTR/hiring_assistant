@@ -9,6 +9,7 @@ services:
     environment:
       DB_HOST: db
       DB_PORT: 5432
+      EMBEDDINGS_URL: http://embedder:80
     volumes:
       - ./app:/app/app
       - ./alembic:/app/alembic
@@ -17,6 +18,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      embedder:
+        condition: service_started
     command: >
       sh -c "python -m alembic upgrade head &&
              uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
@@ -40,5 +43,17 @@ services:
       timeout: 5s
       retries: 10
 
+  embedder:
+    # On Apple Silicon set EMBEDDINGS_IMAGE to the cpu-arm64-1.9 tag in .env
+    image: ${EMBEDDINGS_IMAGE:-ghcr.io/huggingface/text-embeddings-inference:cpu-1.9}
+    container_name: hiring-assistant-embedder
+    restart: unless-stopped
+    command: --model-id ${EMBEDDINGS_MODEL:-BAAI/bge-small-en-v1.5}
+    ports:
+      - "8090:80"
+    volumes:
+      - hiring-assistant-hf-cache:/data
+
 volumes:
   hiring-assistant-db-data:
+  hiring-assistant-hf-cache:

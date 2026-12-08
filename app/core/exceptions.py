@@ -32,3 +32,9 @@ class ForbiddenError(AppError):
     status_code = 403
     code = "forbidden"
     message = "You do not have permission to do this."
+
+
+class InvalidInputError(AppError):
+    status_code = 422
+    code = "invalid_input"
+    message = "Invalid input."

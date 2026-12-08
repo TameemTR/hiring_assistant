@@ -31,6 +31,15 @@ class Settings(BaseSettings):
     LLM_MAX_OUTPUT_TOKENS: int = 1000  # cost cap per call
     LLM_REASONING_EFFORT: Literal["none", "low", "medium", "high"] = "low"
 
+    # RAG. "tei" is the local embedding service in docker compose (free).
+    EMBEDDINGS_PROVIDER: Literal["tei", "openai"] = "tei"
+    EMBEDDINGS_URL: str = "http://localhost:8090"
+    EMBEDDINGS_MODEL: str = "BAAI/bge-small-en-v1.5"
+    OPENAI_EMBEDDINGS_MODEL: str = "text-embedding-3-small"
+    RAG_TOP_K: int = 3
+    # Matches below this are "nothing found". Empty = default for the provider.
+    RAG_MIN_SIMILARITY: float | None = None
+
     # Only used by scripts/seed_users.py
     SEED_ADMIN_EMAIL: str | None = None
     SEED_ADMIN_PASSWORD: SecretStr | None = None
@@ -39,9 +48,17 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _require_llm_key(self) -> "Settings":
-        if self.LLM_PROVIDER == "openai" and not self.LLM_API_KEY:
-            raise ValueError("LLM_API_KEY is required when LLM_PROVIDER=openai")
+        uses_openai = "openai" in (self.LLM_PROVIDER, self.EMBEDDINGS_PROVIDER)
+        if uses_openai and not self.LLM_API_KEY:
+            raise ValueError("LLM_API_KEY is required when a provider is openai")
         return self
+
+    @property
+    def min_similarity(self) -> float:
+        if self.RAG_MIN_SIMILARITY is not None:
+            return self.RAG_MIN_SIMILARITY
+        # Score ranges differ between models.
+        return 0.6 if self.EMBEDDINGS_PROVIDER == "tei" else 0.3
 
     @property
     def DATABASE_URL(self) -> URL:
@@ -55,7 +72,10 @@ class Settings(BaseSettings):
         )
 
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        env_ignore_empty=True,
     )
 
 

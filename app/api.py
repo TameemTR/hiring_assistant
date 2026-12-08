@@ -6,11 +6,15 @@ from app.db.session import SessionDep
 from app.modules.auth.controllers import router as auth_router
 from app.modules.chat.controllers import router as chat_router
 from app.modules.jobs.controllers import router as jobs_router
+from app.modules.knowledge.controllers import router as knowledge_router
+from app.modules.policies.controllers import router as policies_router
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(auth_router)
 router.include_router(jobs_router)
 router.include_router(chat_router)
+router.include_router(policies_router)
+router.include_router(knowledge_router)
 
 
 @router.get("/health", tags=["health"])
