@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy.engine import URL
+from sqlalchemy.engine import URL, make_url
 
 
 class Settings(BaseSettings):
@@ -17,6 +17,8 @@ class Settings(BaseSettings):
     DB_PASSWORD: SecretStr
     DB_NAME: str = "hiring_assistant"
     DB_SCHEMA: str = "hiring_assistant"
+    # Hosting services give one postgresql:// string. If set, it replaces DB_HOST/PORT/USER/NAME.
+    DB_CONNECTION_STRING: SecretStr | None = None
 
     # Auth (no default secret: the app refuses to start without it)
     JWT_SECRET_KEY: SecretStr
@@ -60,10 +62,13 @@ class Settings(BaseSettings):
         if self.RAG_MIN_SIMILARITY is not None:
             return self.RAG_MIN_SIMILARITY
         # Score ranges differ between models.
-        return 0.6 if self.EMBEDDINGS_PROVIDER == "tei" else 0.3
+        return 0.6 if self.EMBEDDINGS_PROVIDER == "tei" else 0.35
 
     @property
     def DATABASE_URL(self) -> URL:
+        if self.DB_CONNECTION_STRING:
+            url = make_url(self.DB_CONNECTION_STRING.get_secret_value())
+            return url.set(drivername="postgresql+asyncpg")
         return URL.create(
             drivername="postgresql+asyncpg",
             username=self.DB_USER,

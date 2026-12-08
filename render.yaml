@@ -1,0 +1,47 @@
+# Render Blueprint: creates the database and the API. Secrets marked "sync: false" are
+# typed in the Render dashboard and are never stored in this repository.
+# Render cannot run the local embedding service on the free plan, so it uses OpenAI embeddings.
+databases:
+  - name: hiring-assistant-db
+    plan: free
+    region: singapore
+    postgresMajorVersion: "17"
+    ipAllowList: []
+
+services:
+  - type: web
+    name: hiring-assistant-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerCommand: sh scripts/start_render.sh
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: DB_CONNECTION_STRING
+        fromDatabase:
+          name: hiring-assistant-db
+          property: connectionString
+      - key: DB_PASSWORD
+        fromDatabase:
+          name: hiring-assistant-db
+          property: password
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: ALLOW_PUBLIC_REGISTRATION
+        value: "false"
+      - key: LLM_PROVIDER
+        value: openai
+      - key: EMBEDDINGS_PROVIDER
+        value: openai
+      - key: LLM_API_KEY
+        sync: false
+      - key: SEED_ON_START
+        value: "true"
+      - key: SEED_ADMIN_EMAIL
+        value: admin@padmasoft.example.com
+      - key: SEED_ADMIN_PASSWORD
+        sync: false
+      - key: SEED_RECRUITER_EMAIL
+        value: recruiter@padmasoft.example.com
+      - key: SEED_RECRUITER_PASSWORD
+        sync: false
