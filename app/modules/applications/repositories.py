@@ -1,3 +1,5 @@
+import uuid
+
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,3 +55,14 @@ class ApplicationRepository:
             query = query.where(Job.title.ilike(f"%{job_title}%"))
         result = await self.session.execute(query)
         return [(job, status, count) for job, status, count in result.all()]
+
+    async def get_with_job(
+        self, application_id: uuid.UUID
+    ) -> tuple[Application, Job] | None:
+        result = await self.session.execute(
+            select(Application, Job)
+            .join(Job, Application.job_id == Job.id)
+            .where(Application.id == application_id)
+        )
+        row = result.first()
+        return (row[0], row[1]) if row else None

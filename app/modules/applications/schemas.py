@@ -27,3 +27,14 @@ class JobPipelineStats(BaseModel):
     min_applications: int
     total_applications: int
     by_status: dict[str, int]
+
+
+class EvaluationData(BaseModel):
+    """What an evaluator needs. No applicant name, email or phone."""
+
+    job_title: str
+    company: str
+    job_description: str
+    required_skills: list[str]
+    cv_text: str
+

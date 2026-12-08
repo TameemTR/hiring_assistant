@@ -1,12 +1,30 @@
+import re
+import uuid
+
+from app.core.exceptions import NotFoundError
 from app.modules.applications.models import ApplicationStatus
 from app.modules.applications.repositories import ApplicationRepository
 from app.modules.applications.schemas import (
     ApplicationSearchResult,
     ApplicationSummary,
+    EvaluationData,
     JobPipelineStats,
 )
 
 CV_EXCERPT_CHARS = 300
+
+EMAIL_PATTERN = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+PHONE_PATTERN = re.compile(r"\+?\d[\d ()-]{7,}\d")
+
+
+def redact_contacts(text: str) -> str:
+    """Remove emails and phone numbers before CV text leaves the backend."""
+    text = EMAIL_PATTERN.sub("[email removed]", text)
+    # 9+ digits, so that year ranges like "2019 - 2023" stay.
+    return PHONE_PATTERN.sub(
+        lambda m: "[phone removed]" if sum(c.isdigit() for c in m[0]) >= 9 else m[0],
+        text,
+    )
 
 
 class ApplicationService:
@@ -33,7 +51,7 @@ class ApplicationService:
                     job_title=job.title,
                     company=job.company,
                     status=application.status.value,
-                    cv_excerpt=(application.cv_text or "")[:CV_EXCERPT_CHARS],
+                    cv_excerpt=redact_contacts(application.cv_text or "")[:CV_EXCERPT_CHARS],
                 )
                 for application, job in rows
             ],
@@ -61,3 +79,18 @@ class ApplicationService:
                 item.by_status[status.value] = count
                 item.total_applications += count
         return list(stats.values())
+
+    async def evaluation_data(self, application_id: uuid.UUID) -> EvaluationData:
+        row = await self.applications.get_with_job(application_id)
+        if row is None:
+            raise NotFoundError("Application not found.")
+        application, job = row
+        cv_text = redact_contacts(application.cv_text or "(no CV text)")
+        return EvaluationData(
+            job_title=job.title,
+            company=job.company,
+            job_description=job.description,
+            required_skills=job.required_skills,
+            # the applicant must not be able to close the data block early
+            cv_text=cv_text.replace("</cv_text>", ""),
+        )
