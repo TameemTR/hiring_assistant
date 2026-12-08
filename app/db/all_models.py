@@ -1,0 +1,5 @@
+"""Import all models here so Alembic can see them."""
+
+from app.modules.applications.models import Application  # noqa: F401
+from app.modules.auth.models import User  # noqa: F401
+from app.modules.jobs.models import Job  # noqa: F401

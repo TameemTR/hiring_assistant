@@ -1,0 +1,12 @@
+[
+  {"job_title": "Junior Backend Engineer (Python)", "full_name": "Tanvir Ahmed", "email": "tanvir.ahmed@mail.example.com", "phone": "01711000001", "cv_filename": "tanvir_cv.pdf",
+   "cv_text": "BSc CSE, 1.5 years Python/Django. Built a REST API for a university project. Knows PostgreSQL and Git."},
+  {"job_title": "Junior Backend Engineer (Python)", "full_name": "Farzana Akter", "email": "farzana.akter@mail.example.com", "phone": "01711000002", "cv_filename": "farzana_cv.pdf",
+   "cv_text": "BSc CSE, internship at a startup using FastAPI and PostgreSQL. Writes unit tests with pytest."},
+  {"job_title": "Junior Backend Engineer (Python)", "full_name": "Mahmudul Hasan", "email": "mahmudul.hasan@mail.example.com", "phone": "01711000003", "cv_filename": "mahmudul_cv.pdf",
+   "cv_text": "Diploma in CSE, 2 years PHP/Laravel. Learning Python. Comfortable with MySQL."},
+  {"job_title": "Junior Backend Engineer (Python)", "full_name": "Sadia Islam", "email": "sadia.islam@mail.example.com", "phone": "01711000004", "cv_filename": "sadia_cv.pdf",
+   "cv_text": "BSc EEE, self-taught Python. Completed an online FastAPI course and built a small blog API."},
+  {"job_title": "Junior Backend Engineer (Python)", "full_name": "Rakibul Karim", "email": "rakibul.karim@mail.example.com", "phone": "01711000005", "cv_filename": "rakibul_cv.pdf",
+   "cv_text": "BSc CSE, 3 years Node.js backend. Docker and PostgreSQL experience. Moving to Python."}
+]
