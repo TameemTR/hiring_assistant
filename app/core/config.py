@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: SecretStr
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    # False (safe default): only a logged-in admin can register new users.
+    ALLOW_PUBLIC_REGISTRATION: bool = False
 
     # LLM. "mock" needs no key (development/tests); "openai" needs LLM_API_KEY.
     LLM_PROVIDER: Literal["mock", "openai"] = "mock"

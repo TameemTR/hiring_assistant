@@ -3,7 +3,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, status
 from fastapi.security import OAuth2PasswordRequestForm
 
-from app.modules.auth.dependencies import CurrentUser, get_auth_service
+from app.modules.auth.dependencies import (
+    CurrentUser,
+    get_auth_service,
+    require_registration_access,
+)
 from app.modules.auth.schemas import RegisterRequest, TokenResponse, UserResponse
 from app.modules.auth.services import AuthService
 
@@ -12,7 +16,12 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
 
 
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_registration_access)],
+)
 async def register(data: RegisterRequest, service: AuthServiceDep):
     return await service.register(data)
 
