@@ -4,11 +4,13 @@ from sqlalchemy import text
 from app.core.config import get_settings
 from app.db.session import SessionDep
 from app.modules.auth.controllers import router as auth_router
+from app.modules.chat.controllers import router as chat_router
 from app.modules.jobs.controllers import router as jobs_router
 
 router = APIRouter(prefix="/api/v1")
 router.include_router(auth_router)
 router.include_router(jobs_router)
+router.include_router(chat_router)
 
 
 @router.get("/health", tags=["health"])

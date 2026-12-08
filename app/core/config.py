@@ -1,6 +1,7 @@
 from functools import lru_cache
+from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
@@ -22,11 +23,24 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
 
+    # LLM. "mock" needs no key (development/tests); "openai" needs LLM_API_KEY.
+    LLM_PROVIDER: Literal["mock", "openai"] = "mock"
+    LLM_API_KEY: SecretStr | None = None
+    LLM_MODEL: str = "gpt-5.4-mini"
+    LLM_TIMEOUT_SECONDS: float = 60.0
+    LLM_MAX_OUTPUT_TOKENS: int = 2000
+
     # Only used by scripts/seed_users.py
     SEED_ADMIN_EMAIL: str | None = None
     SEED_ADMIN_PASSWORD: SecretStr | None = None
     SEED_RECRUITER_EMAIL: str | None = None
     SEED_RECRUITER_PASSWORD: SecretStr | None = None
+
+    @model_validator(mode="after")
+    def _require_llm_key(self) -> "Settings":
+        if self.LLM_PROVIDER == "openai" and not self.LLM_API_KEY:
+            raise ValueError("LLM_API_KEY is required when LLM_PROVIDER=openai")
+        return self
 
     @property
     def DATABASE_URL(self) -> URL:
