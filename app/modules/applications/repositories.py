@@ -1,0 +1,55 @@
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.modules.applications.models import Application, ApplicationStatus
+from app.modules.jobs.models import Job
+
+
+class ApplicationRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def search(
+        self,
+        *,
+        job_title: str | None,
+        status: ApplicationStatus | None,
+        keyword: str | None,
+        limit: int,
+    ) -> tuple[list[tuple[Application, Job]], int]:
+        query = select(Application, Job).join(Job, Application.job_id == Job.id)
+        if job_title:
+            query = query.where(Job.title.ilike(f"%{job_title}%"))
+        if status:
+            query = query.where(Application.status == status)
+        if keyword:
+            pattern = f"%{keyword}%"
+            query = query.where(
+                or_(
+                    Application.full_name.ilike(pattern),
+                    Application.cv_text.ilike(pattern),
+                )
+            )
+
+        total = await self.session.scalar(
+            select(func.count()).select_from(query.subquery())
+        )
+        result = await self.session.execute(
+            query.order_by(Application.created_at.desc(), Application.id).limit(limit)
+        )
+        return [(application, job) for application, job in result.all()], total or 0
+
+    async def count_by_job_and_status(
+        self, *, job_title: str | None
+    ) -> list[tuple[Job, ApplicationStatus | None, int]]:
+        # Outer join: a job with no applications must still appear, with 0.
+        query = (
+            select(Job, Application.status, func.count(Application.id))
+            .outerjoin(Application, Application.job_id == Job.id)
+            .group_by(Job.id, Application.status)
+            .order_by(Job.title, Job.id)
+        )
+        if job_title:
+            query = query.where(Job.title.ilike(f"%{job_title}%"))
+        result = await self.session.execute(query)
+        return [(job, status, count) for job, status, count in result.all()]

@@ -26,9 +26,10 @@ class Settings(BaseSettings):
     # LLM. "mock" needs no key (development/tests); "openai" needs LLM_API_KEY.
     LLM_PROVIDER: Literal["mock", "openai"] = "mock"
     LLM_API_KEY: SecretStr | None = None
-    LLM_MODEL: str = "gpt-5.4-mini"
+    LLM_MODEL: str = "gpt-6-luna"
     LLM_TIMEOUT_SECONDS: float = 60.0
-    LLM_MAX_OUTPUT_TOKENS: int = 2000
+    LLM_MAX_OUTPUT_TOKENS: int = 1000  # cost cap per call
+    LLM_REASONING_EFFORT: Literal["none", "low", "medium", "high"] = "low"
 
     # Only used by scripts/seed_users.py
     SEED_ADMIN_EMAIL: str | None = None

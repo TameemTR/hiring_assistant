@@ -19,5 +19,6 @@ class ChatRequest(BaseModel):
 
 class ChatResponse(BaseModel):
     reply: str
+    tool_calls: list[str] = []
     provider: str
     model: str

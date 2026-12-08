@@ -15,5 +15,6 @@ def get_llm_client() -> LLMClient:
             model=settings.LLM_MODEL,
             timeout=settings.LLM_TIMEOUT_SECONDS,
             max_output_tokens=settings.LLM_MAX_OUTPUT_TOKENS,
+            reasoning_effort=settings.LLM_REASONING_EFFORT,
         )
     return MockLLMClient()

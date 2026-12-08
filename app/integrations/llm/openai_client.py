@@ -1,4 +1,5 @@
 import json
+import logging
 from typing import Any
 
 import openai
@@ -7,13 +8,25 @@ from openai import AsyncOpenAI
 from app.integrations.llm.base import LLMError, LLMResponse, ToolCall, ToolSpec
 
 
+logger = logging.getLogger("uvicorn.error")
+
+
 class OpenAIClient:
     provider = "openai"
 
-    def __init__(self, *, api_key: str, model: str, timeout: float, max_output_tokens: int):
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        model: str,
+        timeout: float,
+        max_output_tokens: int,
+        reasoning_effort: str,
+    ):
+        self.reasoning_effort = reasoning_effort
         self.model = model
         self.max_output_tokens = max_output_tokens
-        self._client = AsyncOpenAI(api_key=api_key, timeout=timeout, max_retries=2)
+        self._client = AsyncOpenAI(api_key=api_key, timeout=timeout, max_retries=1)
 
     async def complete(
         self,
@@ -30,6 +43,7 @@ class OpenAIClient:
                     "name": t.name,
                     "description": t.description,
                     "parameters": t.parameters,
+                    "strict": False,  # our tools have optional arguments
                 }
                 for t in tools
             ]
@@ -39,12 +53,22 @@ class OpenAIClient:
                 instructions=instructions,
                 input=input_items,
                 max_output_tokens=self.max_output_tokens,
+                reasoning={"effort": self.reasoning_effort},
                 store=False,
                 **kwargs,
             )
-        except openai.OpenAIError:
+        except openai.OpenAIError as exc:
+            # Error type only: never log the key or the conversation.
+            logger.warning("OpenAI call failed: %s %s", type(exc).__name__, getattr(exc, "code", ""))
             # Never leak provider details (or the key) to the client.
             raise LLMError() from None
+
+        if response.usage:  # to watch the cost
+            logger.info(
+                "openai tokens: input=%s output=%s",
+                response.usage.input_tokens,
+                response.usage.output_tokens,
+            )
 
         tool_calls = [
             ToolCall(
