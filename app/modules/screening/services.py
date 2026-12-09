@@ -191,6 +191,7 @@ class ScreeningService:
         if unknown:
             raise InvalidInputError("Some applications are not screened applications of this job.")
         chosen = set(application_ids)
+        job.mcq_starts_at = mcq_starts_at  # the exam window and the link email read this
         for application_id, application in screened.items():
             application.status = (
                 ApplicationStatus.SHORTLISTED if application_id in chosen else ApplicationStatus.SCREENED

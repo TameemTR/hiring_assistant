@@ -29,6 +29,8 @@ class Settings(BaseSettings):
 
     # Deadline check runs at start and then every this many seconds. 0 = only at start.
     DUE_WORK_INTERVAL_SECONDS: int = 300
+    # Address applicants can reach; used in the personal MCQ link emails.
+    PUBLIC_BASE_URL: str = "http://localhost:8002"
 
     # LLM. "mock" needs no key (development/tests); "openai" needs LLM_API_KEY.
     LLM_PROVIDER: Literal["mock", "openai"] = "mock"

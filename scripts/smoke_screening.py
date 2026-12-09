@@ -168,6 +168,8 @@ def main() -> None:
         check("recruiter cannot approve a shortlist", client.post(f"/screening/jobs/{job}/shortlist", headers=recruiter, json={"application_ids": [strong_id], "mcq_starts_at": mcq_at}).status_code, 403)
         short = client.post(f"/screening/jobs/{job}/shortlist", headers=admin, json={"application_ids": [strong_id, weak_id], "mcq_starts_at": mcq_at})
         check("admin approves the shortlist", (short.status_code, short.json().get("shortlisted"), short.json().get("emails_queued")), (200, 2, 2))
+        saved = client.get(f"/jobs/{job}", headers=admin).json().get("mcq_starts_at")
+        check("MCQ start is saved on the job", (saved or "")[:16] == mcq_at[:16], True)
         again = client.post(f"/screening/jobs/{job}/shortlist", headers=admin, json={"application_ids": [strong_id, weak_id], "mcq_starts_at": mcq_at})
         check("approving again queues no second email", (again.status_code, again.json().get("emails_queued")), (200, 0))
         mails = [

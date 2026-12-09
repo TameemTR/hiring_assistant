@@ -49,6 +49,7 @@ class JobResponse(BaseModel):
     status: JobStatus
     created_by: uuid.UUID
     published_at: datetime | None
+    mcq_starts_at: datetime | None
     created_at: datetime
     updated_at: datetime
 
