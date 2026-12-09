@@ -15,6 +15,7 @@ services:
       - ./alembic:/app/alembic
       - ./alembic.ini:/app/alembic.ini
       - ./scripts:/app/scripts
+      - ./frontend:/app/frontend
     depends_on:
       db:
         condition: service_healthy

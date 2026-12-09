@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hiring Assistant</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --ink:#1b2430; --muted:#667085; --line:#e3e6ea; --brand:#0f6e5c; --danger:#b42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); }
+  header h1 { font-size:18px; margin:0 auto 0 0; }
+  main { max-width:960px; margin:0 auto; padding:20px 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:12px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .grow { flex:1 1 220px; }
+  input, select, textarea, button { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; color:inherit; }
+  textarea { width:100%; min-height:90px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:8px 0 2px; }
+  label input { width:100%; }
+  button { cursor:pointer; }
+  button.primary { background:var(--brand); border-color:var(--brand); color:#fff; }
+  button.danger { color:var(--danger); }
+  button.active { border-color:var(--brand); color:var(--brand); font-weight:600; }
+  button:disabled { opacity:.5; cursor:wait; }
+  .muted { color:var(--muted); font-size:13px; }
+  .badge { font-size:12px; border:1px solid var(--line); border-radius:99px; padding:1px 8px; }
+  .msg { padding:10px 12px; border-radius:10px; margin:6px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .msg.user { background:#e6f2ef; margin-left:15%; }
+  .msg.assistant { background:#f0f2f5; margin-right:15%; }
+  #chatLog { max-height:55vh; overflow-y:auto; }
+  #toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); background:var(--ink); color:#fff; padding:10px 16px; border-radius:8px; max-width:90vw; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Hiring Assistant</h1>
+  <nav class="row" id="nav" hidden>
+    <button data-tab="jobs">Jobs</button>
+    <button data-tab="chat">Assistant</button>
+    <button data-tab="policy">Hiring policy</button>
+    <span class="muted" id="who"></span>
+    <button id="logout">Log out</button>
+  </nav>
+</header>
+
+<main>
+  <section id="login" class="card" style="max-width:380px;margin:40px auto">
+    <h2>Staff login</h2>
+    <form id="loginForm">
+      <label>Email <input name="username" type="email" required autocomplete="username"></label>
+      <label>Password <input name="password" type="password" required autocomplete="current-password"></label>
+      <p><button class="primary">Log in</button></p>
+    </form>
+    <p class="muted">The server may take about a minute to wake up on the first request.</p>
+  </section>
+
+  <section id="jobs" hidden>
+    <form id="filterForm" class="row card">
+      <input class="grow" name="title" placeholder="Search by title">
+      <select name="status">
+        <option value="">All statuses</option>
+        <option>draft</option><option>published</option><option>screening</option><option>closed</option>
+      </select>
+      <button>Search</button>
+      <button type="button" class="primary admin" id="newJob">New job</button>
+    </form>
+
+    <form id="jobForm" class="card" hidden>
+      <h3 id="jobFormTitle"></h3>
+      <label>Title <input name="title" required></label>
+      <label>Company <input name="company" required></label>
+      <label>Location <input name="location" required></label>
+      <label>Description</label><textarea name="description" required></textarea>
+      <label>Required skills (comma separated) <input name="required_skills"></label>
+      <div class="row">
+        <label class="grow">Deadline (days) <input name="deadline_days" type="number" min="1" value="14" required></label>
+        <label class="grow">Minimum applications <input name="min_applications" type="number" min="1" value="5" required></label>
+        <label class="grow">MCQ pass mark <input name="mcq_pass_mark" type="number" min="0" max="100" value="60" required></label>
+      </div>
+      <p class="row"><button class="primary">Save</button><button type="button" id="cancelJob">Cancel</button></p>
+    </form>
+
+    <p class="muted" id="jobCount"></p>
+    <div id="jobList"></div>
+  </section>
+
+  <section id="chat" hidden>
+    <div class="card">
+      <div id="chatLog" aria-live="polite"></div>
+      <form id="chatForm" class="row">
+        <input class="grow" name="message" placeholder="How many applications does each job have?" required autocomplete="off">
+        <button class="primary">Send</button>
+        <button type="button" id="clearChat">Clear</button>
+      </form>
+    </div>
+  </section>
+
+  <section id="policy" hidden>
+    <form id="uploadForm" class="card row admin">
+      <input class="grow" type="file" name="file" accept=".md,.txt" required>
+      <button class="primary">Upload policy</button>
+    </form>
+    <div class="card"><h3>Documents</h3><div id="policyList"></div></div>
+    <div class="card">
+      <form id="searchForm" class="row">
+        <input class="grow" name="q" placeholder="How long is the probation period?" required>
+        <button>Search policy</button>
+      </form>
+      <div id="hits"></div>
+    </div>
+  </section>
+</main>
+<div id="toast" role="status" hidden></div>
+
+<script>
+const API = "/api/v1";
+const $ = (s) => document.querySelector(s);
+let token = sessionStorage.getItem("token");
+let user = null;
+let chatHistory = [];
+let editingId = null;
+
+// Build elements with textContent only, so data from the server is never run as HTML.
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+let toastTimer;
+function toast(text) {
+  $("#toast").textContent = text;
+  $("#toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($("#toast").hidden = true), 5000);
+}
+
+async function api(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (token) headers.Authorization = "Bearer " + token;
+  if (options.json) {
+    headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(options.json);
+  }
+  const res = await fetch(API + path, { ...options, headers });
+  const data = res.status === 204 ? null : await res.json().catch(() => null);
+  if (!res.ok) {
+    if (res.status === 401 && user) logout();
+    const err = data?.error;
+    const details = Array.isArray(err?.details)
+      ? " " + err.details.map((d) => `${[].concat(d.loc || d.field || []).at(-1) ?? ""}: ${d.msg || d.message || ""}`).join("; ")
+      : "";
+    throw new Error((err?.message || `Request failed (${res.status})`) + details);
+  }
+  return data;
+}
+
+// Run an action, disable its button while waiting, and show any error.
+async function run(button, action) {
+  if (button) button.disabled = true;
+  try { await action(); }
+  catch (e) { toast(e.message); }
+  finally { if (button) button.disabled = false; }
+}
+
+function onSubmit(selector, action) {
+  $(selector).addEventListener("submit", (event) => {
+    event.preventDefault();
+    run(event.submitter, () => action(event.target));
+  });
+}
+
+function show(tab) {
+  for (const id of ["login", "jobs", "chat", "policy"]) $("#" + id).hidden = id !== tab;
+  document.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  if (tab === "jobs") run(null, loadJobs);
+  if (tab === "policy") run(null, loadPolicies);
+}
+
+async function start() {
+  user = await api("/auth/me");
+  $("#who").textContent = `${user.full_name} (${user.role})`;
+  $("#nav").hidden = false;
+  document.querySelectorAll(".admin").forEach((n) => (n.hidden = user.role !== "admin"));
+  show("jobs");
+}
+
+function logout() {
+  sessionStorage.removeItem("token");
+  token = user = null;
+  chatHistory = [];
+  $("#chatLog").replaceChildren();
+  $("#hits").replaceChildren();
+  $("#jobList").replaceChildren();
+  $("#jobForm").hidden = true;
+  $("#nav").hidden = true;
+  show("login");
+}
+
+async function loadJobs() {
+  const params = new URLSearchParams([...new FormData($("#filterForm"))].filter(([, v]) => v));
+  params.set("limit", "100");
+  const data = await api("/jobs?" + params);
+  $("#jobCount").textContent = `${data.total} job(s)`;
+  $("#jobList").replaceChildren(...data.items.map(jobCard));
+}
+
+function jobCard(job) {
+  const card = el("article", { className: "card" },
+    el("div", { className: "row" }, el("strong", { className: "grow", textContent: job.title }), el("span", { className: "badge", textContent: job.status })),
+    el("div", { className: "muted", textContent: `${job.company} · ${job.location} · ${job.deadline_days} days · min ${job.min_applications} applications` }),
+    el("details", {}, el("summary", { textContent: "Details" }),
+      el("p", { textContent: job.description }),
+      el("p", { className: "muted", textContent: "Skills: " + job.required_skills.join(", ") })));
+  if (user.role !== "admin") return card;
+
+  const actions = el("div", { className: "row" });
+  actions.append(el("button", { textContent: "Edit", onclick: () => openJobForm(job) }));
+  if (job.status === "draft") {
+    actions.append(el("button", { textContent: "Publish", onclick: (e) => run(e.target, async () => {
+      await api("/jobs/" + job.id, { method: "PATCH", json: { status: "published" } });
+      await loadJobs();
+    }) }));
+  }
+  actions.append(el("button", { textContent: "Delete", className: "danger", onclick: (e) => {
+    if (!confirm(`Delete "${job.title}"?`)) return;
+    run(e.target, async () => { await api("/jobs/" + job.id, { method: "DELETE" }); await loadJobs(); });
+  } }));
+  card.append(actions);
+  return card;
+}
+
+function openJobForm(job) {
+  const form = $("#jobForm");
+  form.reset();
+  editingId = job?.id || null;
+  $("#jobFormTitle").textContent = job ? "Edit job" : "New job";
+  if (job) {
+    for (const field of form.elements) {
+      if (field.name) field.value = field.name === "required_skills" ? job.required_skills.join(", ") : job[field.name];
+    }
+  }
+  form.hidden = false;
+  form.scrollIntoView({ behavior: "smooth" });
+}
+
+async function saveJob(form) {
+  const body = Object.fromEntries(new FormData(form));
+  body.required_skills = body.required_skills.split(",").map((s) => s.trim()).filter(Boolean);
+  for (const key of ["deadline_days", "min_applications", "mcq_pass_mark"]) body[key] = Number(body[key]);
+  await api(editingId ? "/jobs/" + editingId : "/jobs", { method: editingId ? "PATCH" : "POST", json: body });
+  form.hidden = true;
+  toast("Job saved");
+  await loadJobs();
+}
+
+function addMessage(role, text, note) {
+  const box = el("div", { className: "msg " + role, textContent: text });
+  if (note) box.append(el("div", { className: "muted", textContent: note }));
+  $("#chatLog").append(box);
+  box.scrollIntoView({ block: "nearest" });
+}
+
+async function sendChat(form) {
+  const field = form.elements.message;
+  const message = field.value.trim();
+  if (!message) return;
+  const data = await api("/chat", { method: "POST", json: { message, history: chatHistory.slice(-10) } });
+  const tools = (data.tool_calls || []).map((t) => (typeof t === "string" ? t : t.name)).filter(Boolean);
+  addMessage("user", message);
+  addMessage("assistant", data.reply, `${tools.length ? "Tools used: " + tools.join(", ") + " · " : ""}${data.provider} ${data.model}`);
+  chatHistory.push({ role: "user", content: message }, { role: "assistant", content: data.reply });
+  form.reset();
+}
+
+async function loadPolicies() {
+  const docs = await api("/policies");
+  $("#policyList").replaceChildren(...(docs.length ? docs.map((doc) => {
+    const row = el("div", { className: "row" }, el("span", { className: "grow", textContent: `${doc.name} (${doc.chunks} chunks)` }));
+    if (user.role === "admin") {
+      row.append(el("button", { textContent: "Delete", className: "danger", onclick: (e) => {
+        if (!confirm(`Delete "${doc.name}"?`)) return;
+        run(e.target, async () => { await api("/policies/" + encodeURIComponent(doc.name), { method: "DELETE" }); await loadPolicies(); });
+      } }));
+    }
+    return row;
+  }) : [el("p", { className: "muted", textContent: "No policy uploaded yet." })]));
+}
+
+onSubmit("#loginForm", async (form) => {
+  const data = await api("/auth/login", { method: "POST", body: new URLSearchParams(new FormData(form)) });
+  token = data.access_token;
+  sessionStorage.setItem("token", token);
+  form.reset();
+  await start();
+});
+onSubmit("#filterForm", loadJobs);
+onSubmit("#jobForm", saveJob);
+onSubmit("#chatForm", sendChat);
+onSubmit("#uploadForm", async (form) => {
+  await api("/policies", { method: "POST", body: new FormData(form) });
+  form.reset();
+  toast("Policy uploaded");
+  await loadPolicies();
+});
+onSubmit("#searchForm", async (form) => {
+  const data = await api("/knowledge/search?" + new URLSearchParams(new FormData(form)));
+  $("#hits").replaceChildren(...(data.found ? data.results.map((hit) =>
+    el("div", { className: "msg assistant", textContent: hit.content },
+      el("div", { className: "muted", textContent: `${hit.document} · ${hit.section} · similarity ${hit.similarity.toFixed(2)}` })))
+    : [el("p", { textContent: "Nothing relevant found in the policy." })]));
+});
+
+document.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => show(b.dataset.tab)));
+$("#newJob").onclick = () => openJobForm(null);
+$("#cancelJob").onclick = () => ($("#jobForm").hidden = true);
+$("#clearChat").onclick = () => { chatHistory = []; $("#chatLog").replaceChildren(); };
+$("#logout").onclick = logout;
+
+if (token) start().catch(logout);
+</script>
+</body>
+</html>
