@@ -7,6 +7,7 @@ from app.modules.applications.controllers import public_router as public_applica
 from app.modules.applications.controllers import router as applications_router
 from app.modules.auth.controllers import router as auth_router
 from app.modules.chat.controllers import router as chat_router
+from app.modules.exams.controllers import router as exams_router
 from app.modules.jobs.controllers import router as jobs_router
 from app.modules.knowledge.controllers import router as knowledge_router
 from app.modules.notifications.controllers import router as notifications_router
@@ -18,6 +19,7 @@ router.include_router(auth_router)
 router.include_router(jobs_router)
 router.include_router(applications_router)
 router.include_router(screening_router)
+router.include_router(exams_router)
 router.include_router(notifications_router)
 router.include_router(public_applications_router)
 router.include_router(chat_router)
