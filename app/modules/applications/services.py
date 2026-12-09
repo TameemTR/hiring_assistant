@@ -1,8 +1,15 @@
+import asyncio
 import re
 import uuid
+from datetime import UTC, datetime, timedelta
 
-from app.core.exceptions import NotFoundError
-from app.modules.applications.models import ApplicationStatus
+from app.core.exceptions import ConflictError, InvalidInputError, NotFoundError
+from app.modules.applications.cv import (
+    clean_filename,
+    extract_cv_text,
+    validate_pdf_bytes,
+)
+from app.modules.applications.models import Application, ApplicationStatus
 from app.modules.applications.repositories import ApplicationRepository
 from app.modules.applications.schemas import (
     ApplicationSearchResult,
@@ -10,6 +17,8 @@ from app.modules.applications.schemas import (
     EvaluationData,
     JobPipelineStats,
 )
+from app.modules.jobs.models import Job, JobStatus
+from app.modules.jobs.repositories import JobRepository
 
 CV_EXCERPT_CHARS = 300
 
@@ -94,3 +103,87 @@ class ApplicationService:
             # the applicant must not be able to close the data block early
             cv_text=cv_text.replace("</cv_text>", ""),
         )
+
+
+PHONE_ALLOWED = re.compile(r"^\+?[\d ()-]{7,30}$")
+
+
+class ApplicationIntakeService:
+    """Applicant side: public job page and application with a PDF CV."""
+
+    def __init__(self, applications: ApplicationRepository, jobs: JobRepository) -> None:
+        self.applications = applications
+        self.jobs = jobs
+
+    @staticmethod
+    def deadline_of(job: Job) -> datetime:
+        start = job.published_at or job.created_at
+        return start + timedelta(days=job.deadline_days)
+
+    async def get_open_job(self, job_id: uuid.UUID) -> Job:
+        job = await self.jobs.get(job_id)
+        # A draft does not exist for the public.
+        if job is None or job.status == JobStatus.DRAFT:
+            raise NotFoundError("Job not found.")
+        if job.status != JobStatus.PUBLISHED or datetime.now(UTC) > self.deadline_of(job):
+            raise ConflictError("This job is no longer accepting applications.")
+        return job
+
+    async def submit(
+        self,
+        job_id: uuid.UUID,
+        *,
+        full_name: str,
+        email: str,
+        phone: str | None,
+        filename: str | None,
+        data: bytes,
+    ) -> tuple[Application, Job]:
+        job = await self.get_open_job(job_id)
+        validate_pdf_bytes(filename, data)
+
+        email = email.strip().lower()
+        phone = (phone or "").strip() or None
+        if phone and not PHONE_ALLOWED.match(phone):
+            raise InvalidInputError("The phone number is not valid.")
+        if await self.applications.get_by_job_and_email(job.id, email):
+            raise ConflictError("You have already applied for this job with this email.")
+
+        text = await asyncio.to_thread(extract_cv_text, data)
+        application = await self.applications.add(
+            Application(
+                job_id=job.id,
+                full_name=full_name.strip(),
+                email=email,
+                phone=phone,
+                cv_filename=clean_filename(filename),
+                cv_text=text,
+                cv_pdf=data,
+            )
+        )
+        return application, job
+
+
+class ApplicationStaffService:
+    def __init__(self, applications: ApplicationRepository) -> None:
+        self.applications = applications
+
+    async def list(
+        self,
+        *,
+        job_id: uuid.UUID | None,
+        status: ApplicationStatus | None,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[Application], int]:
+        return await self.applications.list_for_staff(
+            job_id=job_id, status=status, limit=limit, offset=offset
+        )
+
+    async def get_cv(self, application_id: uuid.UUID) -> bytes:
+        application = await self.applications.get_with_cv(application_id)
+        if application is None:
+            raise NotFoundError("Application not found.")
+        if not application.cv_pdf:
+            raise NotFoundError("No CV file is stored for this application.")
+        return application.cv_pdf

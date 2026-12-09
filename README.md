@@ -31,12 +31,15 @@ Applicants have no accounts. Staff roles are stored in the database:
 
 - JWT authentication with argon2 password hashing, expiring tokens and role checks
 - Jobs CRUD with search and filters
+- Public application page (`/ui/apply.html?job=<id>`): applicants need no account and upload a PDF CV (up to 2 MB, text is extracted and stored with the PDF in the database); the same email can apply once per job; closed after the deadline
+- Staff see the applications of a job and download CVs
+- Simple web UI at `/ui/` (login, jobs, applications, assistant chat, policy)
 - "Hiring Assistant" chat (multi-turn) with database tools: `search_applications`, `get_job_pipeline_stats`, `search_policies`
 - RAG over the company hiring policy; it says so when the policy does not cover a question
 - MCP server over HTTP (`/mcp`) and stdio
 - Consistent JSON errors without stack traces
 
-**Planned, not built yet:** public application form and CV upload, deadline handling, AI screening, MCQ exam, email, calendar and interview scheduling, LinkedIn posting.
+**Planned, not built yet:** automatic deadline handling, AI screening of CVs, MCQ exam, email, calendar and interview scheduling, LinkedIn posting.
 
 ## Project structure
 
@@ -127,6 +130,8 @@ Every setting is listed with comments in [`.env.example`](.env.example). The app
 | `GET /api/v1/auth/me` | logged in |
 | `GET /api/v1/jobs`, `GET /api/v1/jobs/{job_id}` | staff |
 | `POST /api/v1/jobs`, `PATCH` and `DELETE /api/v1/jobs/{job_id}` | admin |
+| `GET /api/v1/applications`, `GET /api/v1/applications/{id}/cv` | staff |
+| `GET /api/v1/public/jobs/{job_id}`, `POST /api/v1/public/jobs/{job_id}/applications` | anyone (applicants) |
 | `POST /api/v1/chat` | staff |
 | `GET /api/v1/policies` | staff |
 | `POST /api/v1/policies`, `DELETE /api/v1/policies/{name}` | admin |
@@ -183,6 +188,15 @@ curl -X POST $BASE/chat -H "Authorization: Bearer $TOKEN" -H "Content-Type: appl
   -d '{"message":"And the probation period?","history":[{"role":"user","content":"I have a policy question."},{"role":"assistant","content":"Sure, what would you like to know?"}]}'
 ```
 
+**Apply for a job** (public, no token; the job must be published)
+
+```bash
+curl -X POST $BASE/public/jobs/$JOB_ID/applications \
+  -F "full_name=Nadia Karim" -F "email=nadia@example.com" -F "cv=@my-cv.pdf;type=application/pdf"
+
+curl "$BASE/applications?job_id=$JOB_ID" -H "Authorization: Bearer $TOKEN"
+```
+
 **Policy upload and retrieval**
 
 ```bash
@@ -234,6 +248,7 @@ zsh scripts/smoke_auth.sh http://localhost:8002/api/v1
 zsh scripts/smoke_jobs.sh http://localhost:8002/api/v1
 zsh scripts/smoke_rag.sh http://localhost:8002/api/v1
 uv run python -m scripts.smoke_mcp http://localhost:8002
+uv run python -m scripts.smoke_apply http://localhost:8002
 ```
 
 ## Deployment (Render)

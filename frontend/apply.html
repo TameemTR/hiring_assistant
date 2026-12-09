@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apply for a job</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --ink:#1b2430; --muted:#667085; --line:#e3e6ea; --brand:#0f6e5c; --danger:#b42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:680px; margin:0 auto; padding:24px 16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin-bottom:14px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .badge { display:inline-block; font-size:12px; border:1px solid var(--line); border-radius:99px; padding:1px 8px; margin:2px 4px 2px 0; }
+  label { display:block; font-size:13px; color:var(--muted); margin:12px 0 2px; }
+  input { width:100%; font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; }
+  button { font:inherit; margin-top:16px; padding:9px 16px; border:1px solid var(--brand); border-radius:8px; background:var(--brand); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:wait; }
+  #message { padding:10px 12px; border-radius:8px; margin-top:14px; }
+  #message.error { background:#fdecea; color:var(--danger); }
+  #message.ok { background:#e6f2ef; color:var(--brand); }
+  pre { white-space:pre-wrap; font:inherit; margin:8px 0 0; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div id="job" class="card" hidden>
+    <h1 id="title"></h1>
+    <div class="muted" id="meta"></div>
+    <div id="skills"></div>
+    <pre id="description"></pre>
+  </div>
+
+  <form id="form" class="card" hidden>
+    <h2 style="margin:0">Your application</h2>
+    <label for="full_name">Full name</label>
+    <input id="full_name" name="full_name" required minlength="2" maxlength="120" autocomplete="name">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" required maxlength="255" autocomplete="email">
+    <label for="phone">Phone (optional)</label>
+    <input id="phone" name="phone" maxlength="30" autocomplete="tel">
+    <label for="cv">CV (PDF, up to 2 MB, with selectable text)</label>
+    <input id="cv" name="cv" type="file" accept="application/pdf,.pdf" required>
+    <button id="submit">Submit application</button>
+  </form>
+
+  <div id="message" role="status" hidden></div>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const jobId = new URLSearchParams(location.search).get("job");
+const MAX_BYTES = 2_000_000;
+
+function say(text, kind) {
+  const box = $("#message");
+  box.textContent = text;
+  box.className = kind;
+  box.hidden = false;
+}
+
+async function readError(res) {
+  const data = await res.json().catch(() => null);
+  const err = data?.error;
+  const details = Array.isArray(err?.details)
+    ? " " + err.details.map((d) => `${d.field?.split(".").pop() ?? ""}: ${d.message ?? ""}`).join("; ")
+    : "";
+  return (err?.message || `Request failed (${res.status})`) + details;
+}
+
+async function load() {
+  if (!jobId) return say("This link is missing a job. Ask the company for the correct link.", "error");
+  const res = await fetch(`/api/v1/public/jobs/${encodeURIComponent(jobId)}`);
+  if (!res.ok) return say(await readError(res), "error");
+  const job = await res.json();
+  document.title = `${job.title} - ${job.company}`;
+  $("#title").textContent = job.title;
+  $("#meta").textContent = `${job.company} · ${job.location} · apply by ${new Date(job.deadline_at).toLocaleDateString()}`;
+  $("#skills").replaceChildren(...job.required_skills.map((s) => Object.assign(document.createElement("span"), { className: "badge", textContent: s })));
+  $("#description").textContent = job.description;
+  $("#job").hidden = false;
+  $("#form").hidden = false;
+}
+
+$("#form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const file = $("#cv").files[0];
+  if (file && file.size > MAX_BYTES) return say("The CV is larger than 2 MB.", "error");
+  $("#submit").disabled = true;
+  try {
+    const res = await fetch(`/api/v1/public/jobs/${encodeURIComponent(jobId)}/applications`, {
+      method: "POST",
+      body: new FormData(event.target),
+    });
+    if (!res.ok) return say(await readError(res), "error");
+    $("#form").hidden = true;
+    say("Thank you! Your application was received. The company will contact you by email.", "ok");
+  } catch {
+    say("Could not reach the server. Please try again.", "error");
+  } finally {
+    $("#submit").disabled = false;
+  }
+});
+
+load().catch(() => say("Could not reach the server. Please try again.", "error"));
+</script>
+</body>
+</html>

@@ -1,6 +1,7 @@
 import uuid
+from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 class ApplicationSummary(BaseModel):
@@ -38,3 +39,45 @@ class EvaluationData(BaseModel):
     required_skills: list[str]
     cv_text: str
 
+
+
+class PublicJobResponse(BaseModel):
+    """What an applicant may see. Nothing about the pipeline or other applicants."""
+
+    id: uuid.UUID
+    title: str
+    company: str
+    location: str
+    description: str
+    required_skills: list[str]
+    deadline_at: datetime
+
+
+class ApplicationReceipt(BaseModel):
+    """Answer to an applicant: no personal data, only a confirmation."""
+
+    application_id: uuid.UUID
+    job_title: str
+    message: str
+
+
+class ApplicationResponse(BaseModel):
+    """Staff view of one application (contact details included, CV text not)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    job_id: uuid.UUID
+    full_name: str
+    email: str
+    phone: str | None
+    cv_filename: str | None
+    status: str
+    created_at: datetime
+
+
+class ApplicationListResponse(BaseModel):
+    items: list[ApplicationResponse]
+    total: int
+    limit: int
+    offset: int

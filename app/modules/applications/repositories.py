@@ -2,6 +2,7 @@ import uuid
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from app.modules.applications.models import Application, ApplicationStatus
 from app.modules.jobs.models import Job
@@ -66,3 +67,51 @@ class ApplicationRepository:
         )
         row = result.first()
         return (row[0], row[1]) if row else None
+
+    async def get_by_job_and_email(
+        self, job_id: uuid.UUID, email: str
+    ) -> Application | None:
+        result = await self.session.execute(
+            select(Application).where(
+                Application.job_id == job_id, Application.email == email
+            )
+        )
+        return result.scalar_one_or_none()
+
+    async def add(self, application: Application) -> Application:
+        self.session.add(application)
+        await self.session.flush()
+        await self.session.refresh(application)
+        return application
+
+    async def list_for_staff(
+        self,
+        *,
+        job_id: uuid.UUID | None,
+        status: ApplicationStatus | None,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[Application], int]:
+        query = select(Application)
+        if job_id:
+            query = query.where(Application.job_id == job_id)
+        if status:
+            query = query.where(Application.status == status)
+        total = await self.session.scalar(
+            select(func.count()).select_from(query.subquery())
+        )
+        result = await self.session.execute(
+            query.order_by(Application.created_at.desc(), Application.id)
+            .limit(limit)
+            .offset(offset)
+        )
+        return list(result.scalars().all()), total or 0
+
+    async def get_with_cv(self, application_id: uuid.UUID) -> Application | None:
+        # undefer: this is the one place that really needs the PDF bytes.
+        result = await self.session.execute(
+            select(Application)
+            .options(undefer(Application.cv_pdf))
+            .where(Application.id == application_id)
+        )
+        return result.scalar_one_or_none()

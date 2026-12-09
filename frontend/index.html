@@ -214,6 +214,16 @@ function jobCard(job) {
     el("details", {}, el("summary", { textContent: "Details" }),
       el("p", { textContent: job.description }),
       el("p", { className: "muted", textContent: "Skills: " + job.required_skills.join(", ") })));
+  const applicantsBox = el("div");
+  const extras = el("div", { className: "row" });
+  extras.append(el("button", { textContent: "Applications", onclick: (e) => run(e.target, () => showApplications(job, applicantsBox)) }));
+  if (job.status === "published") {
+    extras.append(el("button", { textContent: "Copy application link", onclick: () => {
+      const link = `${location.origin}/ui/apply.html?job=${job.id}`;
+      navigator.clipboard.writeText(link).then(() => toast("Link copied"), () => toast(link));
+    } }));
+  }
+  card.append(extras, applicantsBox);
   if (user.role !== "admin") return card;
 
   const actions = el("div", { className: "row" });
@@ -230,6 +240,26 @@ function jobCard(job) {
   } }));
   card.append(actions);
   return card;
+}
+
+async function showApplications(job, box) {
+  const data = await api(`/applications?job_id=${job.id}&limit=100`);
+  if (!data.items.length) return box.replaceChildren(el("p", { className: "muted", textContent: "No applications yet." }));
+  box.replaceChildren(
+    el("p", { className: "muted", textContent: `${data.total} application(s), minimum ${job.min_applications}` }),
+    ...data.items.map((a) => el("div", { className: "row" },
+      el("span", { className: "grow", textContent: `${a.full_name} · ${a.email}` }),
+      el("span", { className: "badge", textContent: a.status }),
+      el("button", { textContent: "CV", onclick: (e) => run(e.target, () => openCv(a)) }))));
+}
+
+// The CV needs the login token, so fetch it and open the PDF from memory.
+async function openCv(application) {
+  const res = await fetch(`${API}/applications/${application.id}/cv`, { headers: { Authorization: "Bearer " + token } });
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message || `Could not load the CV (${res.status})`);
+  const url = URL.createObjectURL(await res.blob());
+  window.open(url, "_blank");
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 function openJobForm(job) {
