@@ -42,5 +42,5 @@ async def override_score(
 async def approve_shortlist(
     job_id: uuid.UUID, data: ShortlistRequest, service: ScreeningServiceDep, _admin: AdminUser
 ):
-    """Approve the shortlist: exactly these applications."""
-    return await service.shortlist(job_id, data.application_ids)
+    """Approve the shortlist: exactly these applications. Each new one gets a congratulations email with the MCQ date."""
+    return await service.shortlist(job_id, data.application_ids, data.mcq_starts_at)

@@ -1,5 +1,6 @@
 import logging
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from pydantic import ValidationError
 
@@ -11,6 +12,7 @@ from app.modules.applications.services import redact_contacts
 from app.modules.auth.models import User
 from app.modules.jobs.models import Job, JobStatus
 from app.modules.jobs.repositories import JobRepository
+from app.modules.notifications.services import NotificationService
 from app.modules.screening.models import ScreeningResult
 from app.modules.screening.repositories import ScreeningRepository
 from app.modules.screening.schemas import (
@@ -26,6 +28,7 @@ logger = logging.getLogger("uvicorn.error")
 # Each application is one paid AI call: a run handles a limited batch.
 MAX_PER_RUN = 20
 MAX_CV_CHARS = 12_000
+DHAKA = timezone(timedelta(hours=6))  # Bangladesh has no daylight saving, so no tz database is needed
 
 
 def parse_output(text: str) -> ScreeningOutput:
@@ -52,11 +55,30 @@ def build_prompt(job: Job, application: Application) -> str:
     )
 
 
+def shortlist_email_body(name: str, job: Job, mcq_starts_at: datetime) -> str:
+    when = mcq_starts_at.astimezone(DHAKA).strftime("%A, %d %B %Y at %I:%M %p")
+    return (
+        f"Dear {name},\n\n"
+        f"Congratulations! After reviewing your application for {job.title} at {job.company}, "
+        "we are happy to tell you that you have been shortlisted.\n\n"
+        f"The next step is a short MCQ test on {when} (Bangladesh time). "
+        "You will receive your personal test link in a separate email before the test.\n\n"
+        f"Best regards,\n{job.company} Hiring Team"
+    )
+
+
 class ScreeningService:
-    def __init__(self, screening: ScreeningRepository, jobs: JobRepository, llm: LLMClient) -> None:
+    def __init__(
+        self,
+        screening: ScreeningRepository,
+        jobs: JobRepository,
+        llm: LLMClient,
+        notifications: NotificationService,
+    ) -> None:
         self.screening = screening
         self.jobs = jobs
         self.llm = llm
+        self.notifications = notifications
 
     async def _job(self, job_id: uuid.UUID) -> Job:
         job = await self.jobs.get(job_id)
@@ -152,8 +174,14 @@ class ScreeningService:
         result.overridden_by = admin.id
         await self.screening.flush()
 
-    async def shortlist(self, job_id: uuid.UUID, application_ids: list[uuid.UUID]) -> ShortlistResult:
-        """The admin approves exactly this list. Everyone else screened stays "screened"."""
+    async def shortlist(
+        self, job_id: uuid.UUID, application_ids: list[uuid.UUID], mcq_starts_at: datetime
+    ) -> ShortlistResult:
+        """The admin approves exactly this list. Everyone else screened stays "screened".
+
+        Each chosen applicant gets one congratulations email with the MCQ date. The MCQ link
+        comes in a later email. Approving twice never sends a second email (same dedupe key).
+        """
         job = await self._job(job_id)
         if job.status != JobStatus.SCREENING:
             raise ConflictError("The shortlist can only be set while the job is in screening.")
@@ -168,4 +196,17 @@ class ScreeningService:
                 ApplicationStatus.SHORTLISTED if application_id in chosen else ApplicationStatus.SCREENED
             )
         await self.screening.flush()
-        return ShortlistResult(shortlisted=len(chosen))
+
+        queued = 0
+        for application_id in chosen:
+            application = screened[application_id]
+            added = await self.notifications.queue(
+                application_id=application.id,
+                kind="shortlisted",
+                dedupe_key=f"shortlisted:{application.id}",
+                to_email=application.email,
+                subject=f"You are shortlisted for {job.title} at {job.company}",
+                body=shortlist_email_body(application.full_name, job, mcq_starts_at),
+            )
+            queued += int(added)
+        return ShortlistResult(shortlisted=len(chosen), emails_queued=queued)

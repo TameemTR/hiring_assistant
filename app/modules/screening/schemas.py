@@ -1,7 +1,8 @@
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)]
 
@@ -51,7 +52,19 @@ class OverrideRequest(BaseModel):
 
 class ShortlistRequest(BaseModel):
     application_ids: list[uuid.UUID] = Field(min_length=1, max_length=50)
+    # The MCQ date told to the shortlisted applicants (must include a time zone, e.g. +06:00).
+    mcq_starts_at: datetime
+
+    @field_validator("mcq_starts_at")
+    @classmethod
+    def _future_with_timezone(cls, value: datetime) -> datetime:
+        if value.tzinfo is None:
+            raise ValueError("Include a time zone, for example 2026-12-20T10:00:00+06:00.")
+        if value <= datetime.now(UTC):
+            raise ValueError("The MCQ date must be in the future.")
+        return value
 
 
 class ShortlistResult(BaseModel):
     shortlisted: int
+    emails_queued: int

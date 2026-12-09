@@ -9,6 +9,7 @@ publish date into the past, which the API cannot do). Creates two jobs and delet
 import subprocess
 import sys
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -159,10 +160,21 @@ def main() -> None:
         check("override wins, AI score stays visible", (items[1]["applicant_name"], items[1]["final_score"], items[1]["ai_score"]), ("Weak Candidate", 95, 30))
         check("list is ordered by the final score", [i["final_score"] for i in items], [100, 95, 53])
 
-        check("shortlist with a foreign id", client.post(f"/screening/jobs/{job}/shortlist", headers=admin, json={"application_ids": [str(uuid.uuid4())]}).status_code, 422)
-        check("recruiter cannot approve a shortlist", client.post(f"/screening/jobs/{job}/shortlist", headers=recruiter, json={"application_ids": [strong_id]}).status_code, 403)
-        short = client.post(f"/screening/jobs/{job}/shortlist", headers=admin, json={"application_ids": [strong_id, weak_id]})
-        check("admin approves the shortlist", (short.status_code, short.json().get("shortlisted")), (200, 2))
+        mcq_at = (datetime.now(timezone.utc) + timedelta(days=7)).replace(microsecond=0).isoformat()
+        check("shortlist with a foreign id", client.post(f"/screening/jobs/{job}/shortlist", headers=admin, json={"application_ids": [str(uuid.uuid4())], "mcq_starts_at": mcq_at}).status_code, 422)
+        check("shortlist without an MCQ date", client.post(f"/screening/jobs/{job}/shortlist", headers=admin, json={"application_ids": [strong_id]}).status_code, 422)
+        check("MCQ date in the past", client.post(f"/screening/jobs/{job}/shortlist", headers=admin, json={"application_ids": [strong_id], "mcq_starts_at": "2020-01-01T10:00:00+06:00"}).status_code, 422)
+        check("MCQ date without a time zone", client.post(f"/screening/jobs/{job}/shortlist", headers=admin, json={"application_ids": [strong_id], "mcq_starts_at": "2030-01-01T10:00:00"}).status_code, 422)
+        check("recruiter cannot approve a shortlist", client.post(f"/screening/jobs/{job}/shortlist", headers=recruiter, json={"application_ids": [strong_id], "mcq_starts_at": mcq_at}).status_code, 403)
+        short = client.post(f"/screening/jobs/{job}/shortlist", headers=admin, json={"application_ids": [strong_id, weak_id], "mcq_starts_at": mcq_at})
+        check("admin approves the shortlist", (short.status_code, short.json().get("shortlisted"), short.json().get("emails_queued")), (200, 2, 2))
+        again = client.post(f"/screening/jobs/{job}/shortlist", headers=admin, json={"application_ids": [strong_id, weak_id], "mcq_starts_at": mcq_at})
+        check("approving again queues no second email", (again.status_code, again.json().get("emails_queued")), (200, 0))
+        mails = [
+            m for m in client.get("/notifications", headers=admin, params={"limit": 100}).json()["items"]
+            if m["application_id"] in (strong_id, weak_id) and m["kind"] == "shortlisted"
+        ]
+        check("one shortlisted email per applicant in the outbox", len(mails), 2)
         statuses = {i["applicant_name"]: i["application_status"] for i in client.get(f"/screening/jobs/{job}/results", headers=admin).json()["items"]}
         check("statuses after the shortlist", statuses, {"Strong Candidate": "shortlisted", "Weak Candidate": "shortlisted", "Medium Candidate": "screened"})
 

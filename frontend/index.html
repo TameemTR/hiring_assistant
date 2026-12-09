@@ -315,14 +315,19 @@ async function showScreening(job, box) {
     el("p", { className: "muted", textContent: data.items.length ? `${data.items.length} screened, ${data.not_screened_yet} not screened yet. Best score first.` : `Nothing screened yet (${data.not_screened_yet} waiting).` }),
     ...rows);
   if (admin && data.items.length) {
-    box.append(el("button", { className: "primary", textContent: "Approve shortlist", onclick: (e) => {
-      if (!picked.size) return toast("Tick at least one applicant.");
-      run(e.target, async () => {
-        const r = await api(`/screening/jobs/${job.id}/shortlist`, { method: "POST", json: { application_ids: [...picked] } });
-        toast(`Shortlist approved: ${r.shortlisted} applicant(s).`);
-        await showScreening(job, box);
-      });
-    } }));
+    const mcqAt = el("input", { type: "datetime-local", title: "MCQ date and time (Bangladesh time)", style: "width:auto" });
+    box.append(
+      el("label", { className: "muted", textContent: "MCQ date and time (Bangladesh time): " }),
+      mcqAt,
+      el("button", { className: "primary", textContent: "Approve shortlist", onclick: (e) => {
+        if (!picked.size) return toast("Tick at least one applicant.");
+        if (!mcqAt.value) return toast("Choose the MCQ date and time first.");
+        run(e.target, async () => {
+          const r = await api(`/screening/jobs/${job.id}/shortlist`, { method: "POST", json: { application_ids: [...picked], mcq_starts_at: `${mcqAt.value}:00+06:00` } });
+          toast(`Shortlist approved: ${r.shortlisted} applicant(s), ${r.emails_queued} email(s) queued.`);
+          await showScreening(job, box);
+        });
+      } }));
   }
 }
 
