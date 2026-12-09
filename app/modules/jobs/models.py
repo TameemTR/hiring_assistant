@@ -68,6 +68,10 @@ class Job(Base, TimeStampMixin):
     published_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # Set when the admin approves the shortlist: the MCQ opens at this time (one source of truth).
+    mcq_starts_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     @property
     def deadline_at(self) -> datetime:
