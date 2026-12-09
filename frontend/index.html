@@ -61,10 +61,11 @@
       <input class="grow" name="title" placeholder="Search by title">
       <select name="status">
         <option value="">All statuses</option>
-        <option>draft</option><option>published</option><option>screening</option><option>closed</option>
+        <option>draft</option><option>published</option><option>awaiting_decision</option><option>screening</option><option>closed</option>
       </select>
       <button>Search</button>
       <button type="button" class="primary admin" id="newJob">New job</button>
+      <button type="button" class="admin" id="processDue" title="Check which jobs have passed their deadline">Check deadlines</button>
     </form>
 
     <form id="jobForm" class="card" hidden>
@@ -223,7 +224,32 @@ function jobCard(job) {
       navigator.clipboard.writeText(link).then(() => toast("Link copied"), () => toast(link));
     } }));
   }
-  card.append(extras, applicantsBox);
+  const screeningBox = el("div");
+  const isAdmin = user.role === "admin";
+  if (job.status === "screening") {
+    extras.append(el("button", { textContent: "Screening results", onclick: (e) => run(e.target, () => showScreening(job, screeningBox)) }));
+    if (isAdmin) {
+      extras.append(el("button", { className: "primary", textContent: "Run screening", onclick: (e) => run(e.target, async () => {
+        const r = await api(`/screening/jobs/${job.id}/run`, { method: "POST" });
+        toast(`${r.message} Screened ${r.screened}, failed ${r.failed}.`);
+        await showScreening(job, screeningBox);
+      }) }));
+    }
+  }
+  if (isAdmin && ["published", "awaiting_decision"].includes(job.status)) {
+    extras.append(el("button", { textContent: "Extend deadline", onclick: (e) => {
+      const days = Number(prompt("Extend by how many days (1-60)?", "7"));
+      if (!days) return;
+      run(e.target, async () => { await api(`/jobs/${job.id}/extend`, { method: "POST", json: { extra_days: days } }); await loadJobs(); });
+    } }));
+  }
+  if (isAdmin && job.status === "awaiting_decision") {
+    extras.append(el("button", { textContent: "Repost", title: "Publish again with a new application window", onclick: (e) => {
+      if (!confirm("Publish this job again? Edit the description first if needed.")) return;
+      run(e.target, async () => { await api(`/jobs/${job.id}`, { method: "PATCH", json: { status: "published" } }); await loadJobs(); });
+    } }));
+  }
+  card.append(extras, applicantsBox, screeningBox);
   if (user.role !== "admin") return card;
 
   const actions = el("div", { className: "row" });
@@ -251,6 +277,53 @@ async function showApplications(job, box) {
       el("span", { className: "grow", textContent: `${a.full_name} · ${a.email}` }),
       el("span", { className: "badge", textContent: a.status }),
       el("button", { textContent: "CV", onclick: (e) => run(e.target, () => openCv(a)) }))));
+}
+
+async function showScreening(job, box) {
+  const data = await api(`/screening/jobs/${job.id}/results`);
+  const admin = user.role === "admin";
+  const picked = new Set(data.items.filter((r) => r.application_status === "shortlisted").map((r) => r.application_id));
+  const rows = data.items.map((r) => {
+    const score = r.override_score !== null ? `${r.final_score} (AI: ${r.ai_score}, changed by admin)` : `${r.final_score}`;
+    const row = el("div", { className: "row" });
+    if (admin) {
+      row.append(el("input", { type: "checkbox", checked: picked.has(r.application_id), title: "Include in the shortlist", style: "width:auto",
+        onchange: (e) => (e.target.checked ? picked.add(r.application_id) : picked.delete(r.application_id)) }));
+    }
+    row.append(
+      el("details", { className: "grow" },
+        el("summary", { textContent: `${r.applicant_name} \u00b7 score ${score}` }),
+        el("p", { textContent: r.reasons }),
+        el("p", { className: "muted", textContent: "Strengths: " + (r.strengths.join("; ") || "-") }),
+        el("p", { className: "muted", textContent: "Gaps: " + (r.gaps.join("; ") || "-") }),
+        el("p", { className: "muted", textContent: `${r.applicant_email} \u00b7 ${r.provider} ${r.model}` + (r.override_note ? ` \u00b7 note: ${r.override_note}` : "") })),
+      el("span", { className: "badge", textContent: r.application_status }));
+    if (admin) {
+      row.append(el("button", { textContent: "Change score", onclick: (e) => {
+        const text = prompt(`New score for ${r.applicant_name} (0-100)`, String(r.final_score));
+        if (text === null || text.trim() === "") return;
+        const note = prompt("Reason (optional)", r.override_note || "");
+        run(e.target, async () => {
+          await api(`/screening/applications/${r.application_id}/override`, { method: "PATCH", json: { score: Number(text), note } });
+          await showScreening(job, box);
+        });
+      } }));
+    }
+    return row;
+  });
+  box.replaceChildren(
+    el("p", { className: "muted", textContent: data.items.length ? `${data.items.length} screened, ${data.not_screened_yet} not screened yet. Best score first.` : `Nothing screened yet (${data.not_screened_yet} waiting).` }),
+    ...rows);
+  if (admin && data.items.length) {
+    box.append(el("button", { className: "primary", textContent: "Approve shortlist", onclick: (e) => {
+      if (!picked.size) return toast("Tick at least one applicant.");
+      run(e.target, async () => {
+        const r = await api(`/screening/jobs/${job.id}/shortlist`, { method: "POST", json: { application_ids: [...picked] } });
+        toast(`Shortlist approved: ${r.shortlisted} applicant(s).`);
+        await showScreening(job, box);
+      });
+    } }));
+  }
 }
 
 // The CV needs the login token, so fetch it and open the PDF from memory.
@@ -345,6 +418,11 @@ onSubmit("#searchForm", async (form) => {
 
 document.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => show(b.dataset.tab)));
 $("#newJob").onclick = () => openJobForm(null);
+$("#processDue").onclick = (e) => run(e.target, async () => {
+  const done = await api("/jobs/process-due", { method: "POST" });
+  toast(done.length ? done.map((d) => `${d.title}: ${d.new_status} (${d.applications}/${d.min_applications} applications)`).join(" | ") : "No job has passed its deadline.");
+  await loadJobs();
+});
 $("#cancelJob").onclick = () => ($("#jobForm").hidden = true);
 $("#clearChat").onclick = () => { chatHistory = []; $("#chatLog").replaceChildren(); };
 $("#logout").onclick = logout;

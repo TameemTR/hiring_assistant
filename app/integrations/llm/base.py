@@ -44,4 +44,5 @@ class LLMClient(Protocol):
         instructions: str,
         input_items: list[dict[str, Any]],
         tools: list[ToolSpec] | None = None,
+        json_mode: bool = False,  # ask for one JSON object as the answer
     ) -> LLMResponse: ...

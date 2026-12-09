@@ -34,8 +34,11 @@ class OpenAIClient:
         instructions: str,
         input_items: list[dict[str, Any]],
         tools: list[ToolSpec] | None = None,
+        json_mode: bool = False,
     ) -> LLMResponse:
         kwargs: dict[str, Any] = {}
+        if json_mode:
+            kwargs["text"] = {"format": {"type": "json_object"}}
         if tools:
             kwargs["tools"] = [
                 {

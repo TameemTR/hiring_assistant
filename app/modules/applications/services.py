@@ -1,7 +1,7 @@
 import asyncio
 import re
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from app.core.exceptions import ConflictError, InvalidInputError, NotFoundError
 from app.modules.applications.cv import (
@@ -117,8 +117,7 @@ class ApplicationIntakeService:
 
     @staticmethod
     def deadline_of(job: Job) -> datetime:
-        start = job.published_at or job.created_at
-        return start + timedelta(days=job.deadline_days)
+        return job.deadline_at
 
     async def get_open_job(self, job_id: uuid.UUID) -> Job:
         job = await self.jobs.get(job_id)

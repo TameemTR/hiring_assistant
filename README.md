@@ -33,13 +33,21 @@ Applicants have no accounts. Staff roles are stored in the database:
 - Jobs CRUD with search and filters
 - Public application page (`/ui/apply.html?job=<id>`): applicants need no account and upload a PDF CV (up to 2 MB, text is extracted and stored with the PDF in the database); the same email can apply once per job; closed after the deadline
 - Staff see the applications of a job and download CVs
+- Deadline handling: when the application window ends, a job with enough applications moves to `screening`; one with too few moves to `awaiting_decision`, and the admin extends the deadline or reposts it. The check runs at start, every few minutes, and on demand (`POST /api/v1/jobs/process-due`); running it twice is safe
+- AI screening of CVs: score 0-100, strengths, gaps and reasons in a validated structure (anything else is rejected). Judges job-related criteria only; CV text is treated as untrusted data. The admin can override a score (the AI score stays visible) and approves the shortlist
 - Simple web UI at `/ui/` (login, jobs, applications, assistant chat, policy)
 - "Hiring Assistant" chat (multi-turn) with database tools: `search_applications`, `get_job_pipeline_stats`, `search_policies`
 - RAG over the company hiring policy; it says so when the policy does not cover a question
 - MCP server over HTTP (`/mcp`) and stdio
 - Consistent JSON errors without stack traces
 
-**Planned, not built yet:** automatic deadline handling, AI screening of CVs, MCQ exam, email, calendar and interview scheduling, LinkedIn posting.
+**Planned, not built yet:** MCQ exam, email, calendar and interview scheduling, LinkedIn posting.
+
+### Hiring pipeline states
+
+Job: `draft` -> `published` -> (deadline) -> `screening`, or `awaiting_decision` -> extend / repost -> `published` again. Application: `submitted` -> `screened` -> `shortlisted`.
+
+Screening costs one AI call per CV, so it is started by the admin (up to 20 CVs per run, run again for more) and never repeats a CV that already has a result.
 
 ## Project structure
 
@@ -130,6 +138,9 @@ Every setting is listed with comments in [`.env.example`](.env.example). The app
 | `GET /api/v1/auth/me` | logged in |
 | `GET /api/v1/jobs`, `GET /api/v1/jobs/{job_id}` | staff |
 | `POST /api/v1/jobs`, `PATCH` and `DELETE /api/v1/jobs/{job_id}` | admin |
+| `POST /api/v1/jobs/{job_id}/extend`, `POST /api/v1/jobs/process-due` | admin |
+| `POST /api/v1/screening/jobs/{job_id}/run`, `PATCH /api/v1/screening/applications/{id}/override`, `POST /api/v1/screening/jobs/{job_id}/shortlist` | admin |
+| `GET /api/v1/screening/jobs/{job_id}/results` | staff |
 | `GET /api/v1/applications`, `GET /api/v1/applications/{id}/cv` | staff |
 | `GET /api/v1/public/jobs/{job_id}`, `POST /api/v1/public/jobs/{job_id}/applications` | anyone (applicants) |
 | `POST /api/v1/chat` | staff |
@@ -197,6 +208,20 @@ curl -X POST $BASE/public/jobs/$JOB_ID/applications \
 curl "$BASE/applications?job_id=$JOB_ID" -H "Authorization: Bearer $TOKEN"
 ```
 
+**Deadline and screening** (admin token)
+
+```bash
+# check deadlines now, or give a job more days
+curl -X POST $BASE/jobs/process-due -H "Authorization: Bearer $TOKEN"
+curl -X POST $BASE/jobs/$JOB_ID/extend -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"extra_days":7}'
+
+# job in screening: score the CVs, read the ranking, override one score, approve the shortlist
+curl -X POST $BASE/screening/jobs/$JOB_ID/run -H "Authorization: Bearer $TOKEN"
+curl $BASE/screening/jobs/$JOB_ID/results -H "Authorization: Bearer $TOKEN"
+curl -X PATCH $BASE/screening/applications/$APPLICATION_ID/override -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"score":85,"note":"Strong portfolio"}'
+curl -X POST $BASE/screening/jobs/$JOB_ID/shortlist -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "{\"application_ids\":[\"$APPLICATION_ID\"]}"
+```
+
 **Policy upload and retrieval**
 
 ```bash
@@ -249,10 +274,11 @@ zsh scripts/smoke_jobs.sh http://localhost:8002/api/v1
 zsh scripts/smoke_rag.sh http://localhost:8002/api/v1
 uv run python -m scripts.smoke_mcp http://localhost:8002
 uv run python -m scripts.smoke_apply http://localhost:8002
+uv run python -m scripts.smoke_screening http://localhost:8002   # needs LLM_PROVIDER=mock
 ```
 
 ## Deployment (Render)
 
 [`render.yaml`](render.yaml) creates the web service and the database. In the Render dashboard choose **New > Blueprint**, select the repository and branch `master`, and enter `LLM_API_KEY`, `SEED_ADMIN_PASSWORD` and `SEED_RECRUITER_PASSWORD`.
 
-The free plan cannot run the local embedding service, so the deployed app uses OpenAI embeddings (same 384 dimensions). `scripts/start_render.sh` runs migrations, seeding and ingest on start. A free Render database expires 30 days after it is created.
+The free plan cannot run the local embedding service, so the deployed app uses OpenAI embeddings (same 384 dimensions). `scripts/start_render.sh` runs migrations, seeding and ingest on start. A free Render database expires 30 days after it is created. A free Render service sleeps when idle, so the background deadline check only runs while it is awake; the admin can run it by hand (`Check deadlines` in the UI, or `POST /api/v1/jobs/process-due`).

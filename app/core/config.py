@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     # False (safe default): only a logged-in admin can register new users.
     ALLOW_PUBLIC_REGISTRATION: bool = False
 
+    # Deadline check runs at start and then every this many seconds. 0 = only at start.
+    DUE_WORK_INTERVAL_SECONDS: int = 300
+
     # LLM. "mock" needs no key (development/tests); "openai" needs LLM_API_KEY.
     LLM_PROVIDER: Literal["mock", "openai"] = "mock"
     LLM_API_KEY: SecretStr | None = None

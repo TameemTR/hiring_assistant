@@ -58,3 +58,17 @@ class JobListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class JobExtend(BaseModel):
+    extra_days: int = Field(ge=1, le=60, description="Days added to the deadline")
+
+
+class DueJobResult(BaseModel):
+    """What the deadline check did to one job."""
+
+    job_id: uuid.UUID
+    title: str
+    applications: int
+    min_applications: int
+    new_status: JobStatus

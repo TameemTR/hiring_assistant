@@ -1,5 +1,6 @@
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -11,12 +12,19 @@ from app.core.config import get_settings
 from app.core.error_handlers import register_exception_handlers
 from app.mcp_server.http import mcp_http_app
 from app.mcp_server.server import mcp
+from app.modules.jobs.tasks import due_work_loop
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    async with mcp.session_manager.run():
-        yield
+    worker = asyncio.create_task(due_work_loop())
+    try:
+        async with mcp.session_manager.run():
+            yield
+    finally:
+        worker.cancel()
+        with suppress(asyncio.CancelledError):
+            await worker
 
 
 app = FastAPI(title=get_settings().APP_NAME, lifespan=lifespan)

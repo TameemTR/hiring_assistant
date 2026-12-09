@@ -1,6 +1,6 @@
 import enum
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy import (
     CheckConstraint,
@@ -21,6 +21,8 @@ from app.db.base import Base, TimeStampMixin
 class JobStatus(str, enum.Enum):
     DRAFT = "draft"
     PUBLISHED = "published"
+    # Deadline passed with fewer applications than the minimum: the admin must decide.
+    AWAITING_DECISION = "awaiting_decision"
     SCREENING = "screening"
     CLOSED = "closed"
 
@@ -66,3 +68,9 @@ class Job(Base, TimeStampMixin):
     published_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+    @property
+    def deadline_at(self) -> datetime:
+        """Applications close this many days after publishing."""
+        start = self.published_at or self.created_at
+        return start + timedelta(days=self.deadline_days)

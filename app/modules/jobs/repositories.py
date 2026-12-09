@@ -1,8 +1,10 @@
 import uuid
+from collections.abc import Sequence
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.modules.applications.models import Application
 from app.modules.jobs.models import Job, JobStatus
 
 
@@ -58,3 +60,18 @@ class JobRepository:
     async def delete(self, job: Job) -> None:
         await self.session.delete(job)
         await self.session.flush()
+
+    # Sequence, not list[...]: this class has a method named list.
+    async def lock_published(self) -> Sequence[Job]:
+        """Published jobs, locked so that two runs at the same time never handle the same job."""
+        result = await self.session.execute(
+            select(Job).where(Job.status == JobStatus.PUBLISHED).with_for_update(skip_locked=True)
+        )
+        return list(result.scalars().all())
+
+    async def count_applications(self, job_id: uuid.UUID) -> int:
+        return (
+            await self.session.scalar(
+                select(func.count()).select_from(Application).where(Application.job_id == job_id)
+            )
+        ) or 0

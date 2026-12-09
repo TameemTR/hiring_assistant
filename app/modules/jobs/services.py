@@ -1,11 +1,14 @@
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime
 
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import ConflictError, InvalidInputError, NotFoundError
 from app.modules.auth.models import User
 from app.modules.jobs.models import Job, JobStatus
 from app.modules.jobs.repositories import JobRepository
-from app.modules.jobs.schemas import JobCreate, JobUpdate
+from app.modules.jobs.schemas import DueJobResult, JobCreate, JobUpdate
+
+MAX_TOTAL_DEADLINE_DAYS = 180
 
 
 class JobService:
@@ -48,7 +51,9 @@ class JobService:
             if other and other.id != job.id:
                 raise ConflictError("This company already has a job with this title.")
 
-        if changes.get("status") == JobStatus.PUBLISHED and job.published_at is None:
+        # Publishing again after "awaiting decision" (a repost) starts a new application window.
+        reposting = job.status == JobStatus.AWAITING_DECISION
+        if changes.get("status") == JobStatus.PUBLISHED and (job.published_at is None or reposting):
             job.published_at = datetime.now(UTC)
         for field, value in changes.items():
             setattr(job, field, value)
@@ -57,3 +62,51 @@ class JobService:
     async def delete(self, job_id: uuid.UUID) -> None:
         job = await self.get(job_id)
         await self.jobs.delete(job)
+
+    async def extend(self, job_id: uuid.UUID, extra_days: int) -> Job:
+        """Give applicants more time and reopen the job.
+
+        The new deadline is extra_days after the later of the old deadline and now.
+        """
+        job = await self.get(job_id)
+        if job.status not in (JobStatus.PUBLISHED, JobStatus.AWAITING_DECISION):
+            raise ConflictError("Only a published job can be extended.")
+        if datetime.now(UTC) > job.deadline_at:
+            # The deadline is already over: the new window starts today.
+            job.published_at = datetime.now(UTC)
+            job.deadline_days = extra_days
+        else:
+            if job.deadline_days + extra_days > MAX_TOTAL_DEADLINE_DAYS:
+                raise InvalidInputError(
+                    f"The deadline cannot be longer than {MAX_TOTAL_DEADLINE_DAYS} days in total."
+                )
+            job.deadline_days += extra_days
+        job.status = JobStatus.PUBLISHED
+        return await self.jobs.save(job)
+
+    async def process_deadlines(self, now: datetime | None = None) -> Sequence[DueJobResult]:  # not list[...]: this class has a method named list
+        """Decide what happens to every published job whose deadline has passed.
+
+        Enough applications: screening starts. Too few: the admin decides (extend or repost).
+        Safe to run twice: a job that was handled is no longer "published".
+        """
+        now = now or datetime.now(UTC)
+        results = []
+        for job in await self.jobs.lock_published():
+            if now <= job.deadline_at:
+                continue
+            count = await self.jobs.count_applications(job.id)
+            job.status = (
+                JobStatus.SCREENING if count >= job.min_applications else JobStatus.AWAITING_DECISION
+            )
+            await self.jobs.save(job)
+            results.append(
+                DueJobResult(
+                    job_id=job.id,
+                    title=job.title,
+                    applications=count,
+                    min_applications=job.min_applications,
+                    new_status=job.status,
+                )
+            )
+        return results
