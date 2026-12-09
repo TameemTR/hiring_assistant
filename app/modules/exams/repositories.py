@@ -95,3 +95,38 @@ class ExamRepository:
             .returning(ExamAttempt.id)
         )
         return (await self.session.execute(stmt)).scalar_one_or_none() is not None
+
+    # ---- applicant taking the exam
+
+    async def attempt_context(
+        self, token_hash: str, *, lock: bool = False
+    ) -> tuple[ExamAttempt, Exam, Job, Application] | None:
+        query = (
+            select(ExamAttempt, Exam, Job, Application)
+            .join(Exam, Exam.id == ExamAttempt.exam_id)
+            .join(Job, Job.id == Exam.job_id)
+            .join(Application, Application.id == ExamAttempt.application_id)
+            .where(ExamAttempt.token_hash == token_hash)
+        )
+        if lock:  # one start or submit at a time per attempt
+            query = query.with_for_update(of=ExamAttempt)
+        row = (await self.session.execute(query)).first()
+        return None if row is None else (row[0], row[1], row[2], row[3])
+
+    async def selected_questions(self, exam_id: uuid.UUID) -> Sequence[ExamQuestion]:
+        result = await self.session.execute(
+            select(ExamQuestion)
+            .where(ExamQuestion.exam_id == exam_id, ExamQuestion.selected.is_(True))
+            .order_by(ExamQuestion.position)
+        )
+        return result.scalars().all()
+
+    async def attempts_for_job(self, job_id: uuid.UUID) -> Sequence[tuple[ExamAttempt, Application]]:
+        result = await self.session.execute(
+            select(ExamAttempt, Application)
+            .join(Exam, Exam.id == ExamAttempt.exam_id)
+            .join(Application, Application.id == ExamAttempt.application_id)
+            .where(Exam.job_id == job_id)
+            .order_by(ExamAttempt.percent.desc().nulls_last(), Application.created_at, Application.id)
+        )
+        return [(a, app) for a, app in result.all()]

@@ -4,7 +4,7 @@ from fastapi import Depends
 
 from app.db.session import SessionDep
 from app.modules.exams.repositories import ExamRepository
-from app.modules.exams.services import ExamLinkService, ExamService
+from app.modules.exams.services import ExamLinkService, ExamService, ExamTakingService
 from app.modules.jobs.dependencies import get_job_repository
 from app.modules.jobs.repositories import JobRepository
 from app.modules.notifications.dependencies import get_notification_service
@@ -33,3 +33,12 @@ def get_exam_link_service(
 
 
 ExamLinkServiceDep = Annotated[ExamLinkService, Depends(get_exam_link_service)]
+
+
+def get_exam_taking_service(
+    exams: Annotated[ExamRepository, Depends(get_exam_repository)],
+) -> ExamTakingService:
+    return ExamTakingService(exams)
+
+
+ExamTakingServiceDep = Annotated[ExamTakingService, Depends(get_exam_taking_service)]

@@ -9,7 +9,7 @@ from app.core.config import get_settings
 from app.core.exceptions import ConflictError, InvalidInputError, NotFoundError
 from app.core.security import hash_link_token, new_link_token
 from app.modules.auth.models import User
-from app.modules.exams.models import Exam, ExamQuestion, ExamStatus
+from app.modules.exams.models import Exam, ExamAttempt, ExamQuestion, ExamStatus
 from app.modules.exams.question_bank import (
     ParsedQuestion,
     extract_text,
@@ -17,7 +17,17 @@ from app.modules.exams.question_bank import (
     validate_pdf_bytes,
 )
 from app.modules.exams.repositories import ExamRepository
-from app.modules.exams.schemas import ExamPreview, ExamQuestionResponse, ExamSettings
+from app.modules.exams.schemas import (
+    AttemptResult,
+    ExamPreview,
+    ExamQuestionResponse,
+    ExamResults,
+    ExamSettings,
+    PublicExamInfo,
+    PublicQuestion,
+    StartedExam,
+    SubmitReceipt,
+)
 from app.modules.jobs.models import Job, JobStatus
 from app.modules.jobs.repositories import JobRepository
 from app.modules.notifications.services import NotificationService
@@ -164,6 +174,10 @@ class ExamService:
             created_at=exam.created_at,
         )
 
+    async def results(self, job_id: uuid.UUID) -> ExamResults:
+        job = await self._job(job_id)
+        return build_results(job, await self.exams.attempts_for_job(job.id))
+
     async def approve(self, job_id: uuid.UUID) -> ExamPreview:
         exam = await self._exam(job_id)
         if exam.status == ExamStatus.APPROVED:
@@ -237,3 +251,176 @@ class ExamLinkService:
                 )
                 queued += 1
         return queued
+
+
+# ---------------------------------------------------------------- applicant side
+
+GRACE = timedelta(seconds=30)  # network delay allowed after the timer ends
+
+STATE_MESSAGES = {
+    "not_open_yet": "The test has not opened yet.",
+    "ready": "The test is open. You have one attempt only.",
+    "in_progress": "Your attempt is in progress.",
+    "submitted": "You have already submitted this test.",
+    "expired": "The time to start this test has passed. Please contact the hiring team.",
+    "time_over": "Your time for this test is over.",
+}
+
+
+def attempt_ends_at(attempt: ExamAttempt, exam: Exam) -> datetime:
+    return attempt.started_at + timedelta(minutes=exam.duration_minutes)
+
+
+def attempt_state(attempt: ExamAttempt, exam: Exam, job: Job, now: datetime) -> str:
+    if attempt.submitted_at is not None:
+        return "submitted"
+    if attempt.started_at is not None:
+        return "in_progress" if now <= attempt_ends_at(attempt, exam) + GRACE else "time_over"
+    if job.mcq_starts_at is None or now < job.mcq_starts_at:
+        return "not_open_yet"
+    if now >= attempt.expires_at:
+        return "expired"
+    return "ready"
+
+
+class ExamTakingService:
+    """What an applicant can do with the personal link. Grading is done here, by code."""
+
+    def __init__(self, exams: ExamRepository) -> None:
+        self.exams = exams
+
+    async def _context(self, token: str, *, lock: bool = False):
+        context = await self.exams.attempt_context(hash_link_token(token), lock=lock) if len(token) <= 200 else None
+        if context is None:
+            # The same answer for a wrong token and an old one: nothing to learn by guessing.
+            raise NotFoundError("This test link is not valid.")
+        return context
+
+    async def info(self, token: str, now: datetime | None = None) -> PublicExamInfo:
+        now = now or datetime.now(UTC)
+        attempt, exam, job, application = await self._context(token)
+        state = attempt_state(attempt, exam, job, now)
+        return PublicExamInfo(
+            job_title=job.title,
+            company=job.company,
+            applicant_name=application.full_name,
+            state=state,
+            opens_at=job.mcq_starts_at,
+            closes_at=attempt.expires_at,
+            duration_minutes=exam.duration_minutes,
+            total_questions=exam.total_questions,
+            message=STATE_MESSAGES[state],
+        )
+
+    def _started_payload(
+        self, attempt: ExamAttempt, exam: Exam, questions: list[ExamQuestion], now: datetime
+    ) -> StartedExam:
+        by_id = {str(q.id): q for q in questions}
+        ends = attempt_ends_at(attempt, exam)
+        return StartedExam(
+            ends_at=ends,
+            remaining_seconds=max(0, int((ends - now).total_seconds())),
+            questions=[
+                PublicQuestion(
+                    id=qid,
+                    text=by_id[qid].text,
+                    options=[by_id[qid].options[i] for i in attempt.option_orders[qid]],
+                )
+                for qid in attempt.question_order
+            ],
+        )
+
+    async def start(self, token: str, now: datetime | None = None) -> StartedExam:
+        """Begin the attempt. Calling it again (a page refresh) returns the same questions and the same end time."""
+        now = now or datetime.now(UTC)
+        attempt, exam, job, _ = await self._context(token, lock=True)
+        state = attempt_state(attempt, exam, job, now)
+        if state not in ("ready", "in_progress"):
+            raise ConflictError(STATE_MESSAGES[state])
+        questions = list(await self.exams.selected_questions(exam.id))
+        if state == "ready":
+            order = [str(q.id) for q in questions]
+            option_orders = {str(q.id): list(range(len(q.options))) for q in questions}
+            if exam.shuffle:
+                _random.shuffle(order)
+                for perm in option_orders.values():
+                    _random.shuffle(perm)
+            attempt.started_at = now
+            attempt.question_order = order
+            attempt.option_orders = option_orders
+            await self.exams.session.flush()
+        return self._started_payload(attempt, exam, questions, now)
+
+    async def submit(self, token: str, answers: dict[str, int], now: datetime | None = None) -> SubmitReceipt:
+        """One submission only. After the time is over nothing is graded: the attempt is closed with 0."""
+        now = now or datetime.now(UTC)
+        attempt, exam, job, _ = await self._context(token, lock=True)
+        state = attempt_state(attempt, exam, job, now)
+        if state not in ("in_progress", "time_over"):
+            raise ConflictError(
+                "Start the test before submitting." if state in ("ready", "not_open_yet") else STATE_MESSAGES[state]
+            )
+        questions = {str(q.id): q for q in await self.exams.selected_questions(exam.id)}
+        max_score = exam.total_questions * exam.marks_per_question
+        on_time = state == "in_progress"
+
+        saved: dict[str, int] = {}
+        correct = 0
+        if on_time:
+            for qid in attempt.question_order:
+                shown = answers.get(qid)
+                perm = attempt.option_orders[qid]
+                if isinstance(shown, int) and 0 <= shown < len(perm):
+                    original = perm[shown]  # the position in the PDF, not on the screen
+                    saved[qid] = original
+                    correct += int(original == questions[qid].correct_index)
+        score = correct * exam.marks_per_question
+        percent = round(score * 100 / max_score, 1) if max_score else 0.0
+
+        attempt.submitted_at = now
+        attempt.answers = saved
+        attempt.correct_count = correct
+        attempt.score = score
+        attempt.max_score = max_score
+        attempt.percent = percent
+        attempt.passed = percent >= job.mcq_pass_mark
+        await self.exams.session.flush()
+        return SubmitReceipt(
+            on_time=on_time,
+            message="Your answers were submitted. The hiring team will contact you."
+            if on_time
+            else "Your time was over, so your answers could not be counted.",
+        )
+
+
+def build_results(job: Job, rows) -> ExamResults:
+    items = []
+    for attempt, application in rows:
+        if attempt.submitted_at is not None:
+            state = "submitted"
+        elif attempt.started_at is not None:
+            state = "in_progress"
+        else:
+            state = "not_started"
+        items.append(
+            AttemptResult(
+                application_id=application.id,
+                applicant_name=application.full_name,
+                applicant_email=application.email,
+                state=state,
+                started_at=attempt.started_at,
+                submitted_at=attempt.submitted_at,
+                score=attempt.score,
+                max_score=attempt.max_score,
+                percent=attempt.percent,
+                passed=attempt.passed,
+            )
+        )
+    return ExamResults(
+        job_id=job.id,
+        pass_mark=job.mcq_pass_mark,
+        links_sent=len(items),
+        submitted=sum(1 for i in items if i.state == "submitted"),
+        passed=sum(1 for i in items if i.passed),
+        items=items,
+    )
