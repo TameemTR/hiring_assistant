@@ -47,7 +47,12 @@ async def validation_error_handler(
 async def http_exception_handler(
     request: Request, exc: StarletteHTTPException
 ) -> JSONResponse:
-    codes = {404: "not_found", 405: "method_not_allowed"}
+    codes = {
+        401: "unauthorized",
+        403: "forbidden",
+        404: "not_found",
+        405: "method_not_allowed",
+    }
     return JSONResponse(
         status_code=exc.status_code,
         content=_error_body(codes.get(exc.status_code, "http_error"), str(exc.detail)),
