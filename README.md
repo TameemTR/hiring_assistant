@@ -1,0 +1,243 @@
+# Hiring Assistant
+
+A policy-aware hiring assistant API for the recruiter side: FastAPI, PostgreSQL (pgvector), an LLM with tool calling, RAG and an MCP server.
+
+## Links
+
+- Git repository: https://github.com/TameemTR/hiring_assistant
+- Live API (Swagger): https://hiring-assistant-api-xtso.onrender.com/docs
+- Demo video: _to be added_
+
+The live service runs on a free plan and sleeps when idle, so the first request can take about a minute.
+
+## Who it is for
+
+**Customer:** small and mid-sized software firms and agencies in Bangladesh with 1-2 HR people.
+
+**Problem:** HR loses time and makes mistakes handling job posts, applications, tests and interviews across forms, Excel, email and phone calls.
+
+**Why pay:** one tracked pipeline, and answers grounded in the company's own hiring policy instead of memory.
+
+**Business model (proposed):** monthly subscription per company.
+
+Applicants have no accounts. Staff roles are stored in the database:
+
+| Role | Can do |
+|---|---|
+| `admin` | Everything a recruiter can, plus create, update and delete jobs, upload and delete policies, create users |
+| `recruiter` | Read jobs, policies and applications, use the chat and MCP |
+
+## What works now
+
+- JWT authentication with argon2 password hashing, expiring tokens and role checks
+- Jobs CRUD with search and filters
+- "Hiring Assistant" chat (multi-turn) with database tools: `search_applications`, `get_job_pipeline_stats`, `search_policies`
+- RAG over the company hiring policy; it says so when the policy does not cover a question
+- MCP server over HTTP (`/mcp`) and stdio
+- Consistent JSON errors without stack traces
+
+**Planned, not built yet:** public application form and CV upload, deadline handling, AI screening, MCQ exam, email, calendar and interview scheduling, LinkedIn posting.
+
+## Project structure
+
+```
+app/
+  main.py, api.py      application and /api/v1 router
+  core/                settings, security, errors
+  db/                  async SQLAlchemy base and session
+  integrations/        llm/ and embeddings/ clients
+  mcp_server/          MCP tools, resource, prompt
+  modules/<feature>/   controllers, services, repositories, schemas, models, dependencies
+alembic/               database migrations
+scripts/               seed, ingest, smoke tests
+```
+
+Controllers handle HTTP, services hold the logic, repositories hold the queries, and they are wired with `Depends`.
+
+## Quick start (Docker)
+
+You need Git and Docker with Compose. No API key and no external accounts are needed.
+
+**1. Clone and create `.env`**
+
+```bash
+git clone https://github.com/TameemTR/hiring_assistant.git
+cd hiring_assistant
+cp .env.example .env
+```
+
+On Apple Silicon (M1 or later), set this in `.env`:
+
+```
+EMBEDDINGS_IMAGE=ghcr.io/huggingface/text-embeddings-inference:cpu-arm64-1.9
+```
+
+The values in `.env.example` are enough for a local try. Change `DB_PASSWORD`, `JWT_SECRET_KEY` and the seed passwords for anything else.
+
+**2. Start the backend, PostgreSQL with pgvector, and the embedding service**
+
+```bash
+docker compose up -d --build
+```
+
+Database migrations run automatically when the backend starts. To run them by hand: `docker compose exec backend python -m alembic upgrade head`.
+
+**3. Seed demo data and ingest the hiring policy**
+
+```bash
+docker compose exec backend python -m scripts.seed_users
+docker compose exec backend python -m scripts.seed_jobs
+docker compose exec backend python -m scripts.ingest_knowledge
+```
+
+The embedding service downloads its model on the first start. The ingest script waits for it.
+
+**4. Open** http://localhost:8002/docs
+
+Click **Authorize** and use `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` from your `.env`.
+
+### Chat mode
+
+`LLM_PROVIDER=mock` (default) gives clearly labelled mock replies with no key. For real answers set `LLM_PROVIDER=openai` and `LLM_API_KEY`, then run `docker compose up -d` again.
+
+## Run without Docker for the backend
+
+Needs [uv](https://docs.astral.sh/uv/). The database and embedding service still run in Docker, and the `.env.example` host settings already point to them.
+
+```bash
+docker compose up -d db embedder
+uv sync
+uv run alembic upgrade head
+uv run python -m scripts.seed_users
+uv run python -m scripts.seed_jobs
+uv run python -m scripts.ingest_knowledge
+uv run uvicorn app.main:app --port 8010
+```
+
+## Settings
+
+Every setting is listed with comments in [`.env.example`](.env.example). The app refuses to start without `DB_PASSWORD` and `JWT_SECRET_KEY`, and without `LLM_API_KEY` when a provider is `openai`.
+
+## Endpoints
+
+| Method and path | Who |
+|---|---|
+| `POST /api/v1/auth/register` | see below |
+| `POST /api/v1/auth/login` | anyone |
+| `GET /api/v1/auth/me` | logged in |
+| `GET /api/v1/jobs`, `GET /api/v1/jobs/{job_id}` | staff |
+| `POST /api/v1/jobs`, `PATCH` and `DELETE /api/v1/jobs/{job_id}` | admin |
+| `POST /api/v1/chat` | staff |
+| `GET /api/v1/policies` | staff |
+| `POST /api/v1/policies`, `DELETE /api/v1/policies/{name}` | admin |
+| `GET /api/v1/knowledge/search?q=...` | staff |
+| `GET /api/v1/health`, `GET /api/v1/health/db` | anyone |
+| `/mcp` | staff token |
+
+**Registration:** a new user is always a `recruiter`. With `ALLOW_PUBLIC_REGISTRATION=true` (local `.env.example`) anyone can register. On the live server it is `false`, so only an admin token can register users; without one the answer is 401. This protects applicant data and API credit.
+
+## Example requests
+
+For the Docker setup above. Replace the password if you changed it.
+
+**Register and log in** (login is an OAuth2 form; `username` is the email)
+
+```bash
+BASE=http://localhost:8002/api/v1
+
+curl -X POST $BASE/auth/register -H "Content-Type: application/json" \
+  -d '{"email":"nadia@padmasoft.example.com","full_name":"Nadia Karim","password":"Passw0rd!123"}'
+
+TOKEN=$(curl -s -X POST $BASE/auth/login \
+  -d "username=admin@padmasoft.example.com&password=change-me" \
+  | python3 -c "import sys,json;print(json.load(sys.stdin)['access_token'])")
+
+curl $BASE/auth/me -H "Authorization: Bearer $TOKEN"
+```
+
+**Jobs CRUD**
+
+```bash
+# create (admin)
+JOB_ID=$(curl -s -X POST $BASE/jobs -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"title":"QA Engineer","company":"Padma Software Ltd","location":"Dhaka","description":"Test our web applications and write automated test cases.","required_skills":["Selenium","Python"],"deadline_days":14,"min_applications":5,"mcq_pass_mark":60}' \
+  | python3 -c "import sys,json;print(json.load(sys.stdin)['id'])")
+
+# list with search and filter
+curl "$BASE/jobs?title=engineer&status=published" -H "Authorization: Bearer $TOKEN"
+
+# get one, update, delete
+curl $BASE/jobs/$JOB_ID -H "Authorization: Bearer $TOKEN"
+curl -X PATCH $BASE/jobs/$JOB_ID -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"status":"published"}'
+curl -X DELETE $BASE/jobs/$JOB_ID -H "Authorization: Bearer $TOKEN"
+```
+
+**Chat** (send earlier messages in `history`)
+
+```bash
+curl -X POST $BASE/chat -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"message":"How many applications does each job have?","history":[]}'
+
+curl -X POST $BASE/chat -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"message":"And the probation period?","history":[{"role":"user","content":"I have a policy question."},{"role":"assistant","content":"Sure, what would you like to know?"}]}'
+```
+
+**Policy upload and retrieval**
+
+```bash
+curl -X POST $BASE/policies -H "Authorization: Bearer $TOKEN" \
+  -F "file=@scripts/data/policies/hiring-policy.md"
+
+curl -G $BASE/knowledge/search -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode "q=How long is the probation period?"
+```
+
+## MCP server
+
+| Kind | Name |
+|---|---|
+| Tool | `search_applications` |
+| Tool | `get_job_pipeline_stats` |
+| Resource | `job://{job_id}` |
+| Prompt | `candidate_evaluation` (argument `application_id`) |
+
+**HTTP:** connect an MCP client to `http://localhost:8002/mcp` (live: `https://hiring-assistant-api-xtso.onrender.com/mcp`) with the header `Authorization: Bearer <token from login>`.
+
+**stdio:** a local process that reads your `.env`, so it needs no token:
+
+```bash
+uv run python -m app.mcp_server
+```
+
+Client configuration example:
+
+```json
+{
+  "mcpServers": {
+    "hiring-assistant": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/hiring_assistant", "python", "-m", "app.mcp_server"]
+    }
+  }
+}
+```
+
+Emails and phone numbers are not returned by the tools or the prompt.
+
+## Smoke tests
+
+With the Docker setup running (zsh and curl; the MCP test needs uv):
+
+```bash
+zsh scripts/smoke_auth.sh http://localhost:8002/api/v1
+zsh scripts/smoke_jobs.sh http://localhost:8002/api/v1
+zsh scripts/smoke_rag.sh http://localhost:8002/api/v1
+uv run python -m scripts.smoke_mcp http://localhost:8002
+```
+
+## Deployment (Render)
+
+[`render.yaml`](render.yaml) creates the web service and the database. In the Render dashboard choose **New > Blueprint**, select the repository and branch `master`, and enter `LLM_API_KEY`, `SEED_ADMIN_PASSWORD` and `SEED_RECRUITER_PASSWORD`.
+
+The free plan cannot run the local embedding service, so the deployed app uses OpenAI embeddings (same 384 dimensions). `scripts/start_render.sh` runs migrations, seeding and ingest on start. A free Render database expires 30 days after it is created.
