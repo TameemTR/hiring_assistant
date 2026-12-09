@@ -46,7 +46,9 @@ def build_prompt(job: Job, application: Application) -> str:
         f"JOB_TITLE: {job.title}\n"
         f"JOB_DESCRIPTION:\n{job.description}\n"
         f"REQUIRED_SKILLS: {', '.join(job.required_skills)}\n\n"
-        f"<cv_text>\n{cv}\n</cv_text>"
+        f"<cv_text>\n{cv}\n</cv_text>\n\n"
+        # OpenAI's json_object mode wants the word JSON in the input itself, not only in the instructions.
+        "Screen the CV above and answer with the JSON object described in your instructions."
     )
 
 

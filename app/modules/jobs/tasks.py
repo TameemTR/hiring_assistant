@@ -5,8 +5,11 @@ import logging
 
 from app.core.config import get_settings
 from app.db.session import SessionLocal
+from app.integrations.email.factory import get_email_sender
 from app.modules.jobs.repositories import JobRepository
 from app.modules.jobs.services import JobService
+from app.modules.notifications.repositories import NotificationRepository
+from app.modules.notifications.services import NotificationService
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -21,6 +24,17 @@ async def run_due_work_once() -> None:
             raise
     for item in handled:
         logger.info("deadline passed: %s -> %s (%s applications)", item.title, item.new_status.value, item.applications)
+
+    # Queued emails are sent in the same run (rows are locked, so a second run never sends one twice).
+    async with SessionLocal() as session:
+        try:
+            summary = await NotificationService(NotificationRepository(session), get_email_sender()).send_pending()
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
+    if summary.sent or summary.failed:
+        logger.info("emails: %s", summary.message)
 
 
 async def due_work_loop() -> None:
