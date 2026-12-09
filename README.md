@@ -35,17 +35,20 @@ Applicants have no accounts. Staff roles are stored in the database:
 - Staff see the applications of a job and download CVs
 - Deadline handling: when the application window ends, a job with enough applications moves to `screening`; one with too few moves to `awaiting_decision`, and the admin extends the deadline or reposts it. The check runs at start, every few minutes, and on demand (`POST /api/v1/jobs/process-due`); running it twice is safe
 - AI screening of CVs: score 0-100, strengths, gaps and reasons in a validated structure (anything else is rejected). Judges job-related criteria only; CV text is treated as untrusted data. The admin can override a score (the AI score stays visible) and approves the shortlist
-- Simple web UI at `/ui/` (login, jobs, applications, assistant chat, policy)
+- Email outbox: every email is stored with a status (`pending`, `sent`, `failed`) and a unique key, so nothing is sent twice; failed emails can be retried. Sending uses a **mock sender** for now (clearly labelled, no real email leaves the app); the real Gmail API sender comes later
+- Shortlist email: each shortlisted applicant gets one email with the MCQ date (Bangladesh time)
+- MCQ exam: the admin uploads a question PDF and sets the pattern (number of questions, minutes, marks, optional questions per topic). The app picks the questions by code (no AI writes or changes them), the admin reviews and approves. One hour before the start each shortlisted applicant gets a personal link by email (only a hash of it is stored, it expires when the start window closes). The applicant opens `/ui/exam.html?token=...`, has one attempt, a server-checked timer and shuffled questions; answers are graded by code and the applicant is not shown the score. Staff see scores and pass or fail against the job's pass mark
+- Simple web UI at `/ui/` (login, jobs, applications, screening, MCQ setup and results, assistant chat, policy)
 - "Hiring Assistant" chat (multi-turn) with database tools: `search_applications`, `get_job_pipeline_stats`, `search_policies`
 - RAG over the company hiring policy; it says so when the policy does not cover a question
 - MCP server over HTTP (`/mcp`) and stdio
 - Consistent JSON errors without stack traces
 
-**Planned, not built yet:** MCQ exam, email, calendar and interview scheduling, LinkedIn posting.
+**Planned, not built yet:** approving who passed the MCQ, calendar and interview scheduling (Google Calendar and Meet), real Gmail sending, LinkedIn posting.
 
 ### Hiring pipeline states
 
-Job: `draft` -> `published` -> (deadline) -> `screening`, or `awaiting_decision` -> extend / repost -> `published` again. Application: `submitted` -> `screened` -> `shortlisted`.
+Job: `draft` -> `published` -> (deadline) -> `screening`, or `awaiting_decision` -> extend / repost -> `published` again. Application: `submitted` -> `screened` -> `shortlisted`. Exam: `draft` -> `approved`; each applicant's attempt is `not started` -> `in progress` -> `submitted`.
 
 Screening costs one AI call per CV, so it is started by the admin (up to 20 CVs per run, run again for more) and never repeats a CV that already has a result.
 
@@ -140,6 +143,10 @@ Every setting is listed with comments in [`.env.example`](.env.example). The app
 | `POST /api/v1/jobs`, `PATCH` and `DELETE /api/v1/jobs/{job_id}` | admin |
 | `POST /api/v1/jobs/{job_id}/extend`, `POST /api/v1/jobs/process-due` | admin |
 | `POST /api/v1/screening/jobs/{job_id}/run`, `PATCH /api/v1/screening/applications/{id}/override`, `POST /api/v1/screening/jobs/{job_id}/shortlist` | admin |
+| `POST /api/v1/exams/jobs/{job_id}` (question PDF + pattern), `GET` and `DELETE` (draft only) `/api/v1/exams/jobs/{job_id}`, `POST /api/v1/exams/jobs/{job_id}/approve`, `POST /api/v1/exams/send-links` | admin |
+| `GET /api/v1/exams/jobs/{job_id}/results` | staff |
+| `GET /api/v1/notifications`, `POST /api/v1/notifications/send-pending`, `POST /api/v1/notifications/{id}/retry` | staff (list), admin (send, retry) |
+| `GET /api/v1/public/exams/{token}`, `POST /api/v1/public/exams/{token}/start`, `POST /api/v1/public/exams/{token}/submit` | the applicant's personal link |
 | `GET /api/v1/screening/jobs/{job_id}/results` | staff |
 | `GET /api/v1/applications`, `GET /api/v1/applications/{id}/cv` | staff |
 | `GET /api/v1/public/jobs/{job_id}`, `POST /api/v1/public/jobs/{job_id}/applications` | anyone (applicants) |
@@ -219,8 +226,26 @@ curl -X POST $BASE/jobs/$JOB_ID/extend -H "Authorization: Bearer $TOKEN" -H "Con
 curl -X POST $BASE/screening/jobs/$JOB_ID/run -H "Authorization: Bearer $TOKEN"
 curl $BASE/screening/jobs/$JOB_ID/results -H "Authorization: Bearer $TOKEN"
 curl -X PATCH $BASE/screening/applications/$APPLICATION_ID/override -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"score":85,"note":"Strong portfolio"}'
-curl -X POST $BASE/screening/jobs/$JOB_ID/shortlist -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "{\"application_ids\":[\"$APPLICATION_ID\"]}"
+curl -X POST $BASE/screening/jobs/$JOB_ID/shortlist -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "{\"application_ids\":[\"$APPLICATION_ID\"],\"mcq_starts_at\":\"2026-12-20T15:00:00+06:00\"}"
 ```
+
+**MCQ** (admin token). The question PDF needs selectable text in this format: a `Topic: Python` line, then `1. Question`, options `A) ...`, and `Answer: B`. A mistake in any question rejects the whole file with a clear list.
+
+```bash
+# upload the question PDF and set the pattern (draft), review, approve
+curl -X POST $BASE/exams/jobs/$JOB_ID -H "Authorization: Bearer $TOKEN" \
+  -F "question_pdf=@questions.pdf;type=application/pdf" -F total_questions=10 -F duration_minutes=30 \
+  -F window_minutes=60 -F 'topic_split={"Python": 6, "SQL": 4}'
+curl $BASE/exams/jobs/$JOB_ID -H "Authorization: Bearer $TOKEN"
+curl -X POST $BASE/exams/jobs/$JOB_ID/approve -H "Authorization: Bearer $TOKEN"
+
+# make the personal links due now (normally 1 hour before the start, done by the background check) and send the emails
+curl -X POST $BASE/exams/send-links -H "Authorization: Bearer $TOKEN"
+curl -X POST $BASE/notifications/send-pending -H "Authorization: Bearer $TOKEN"
+curl $BASE/exams/jobs/$JOB_ID/results -H "Authorization: Bearer $TOKEN"
+```
+
+In mock mode the email text is not shown. The link is only in the stored email body, so to try an exam locally read it from the database, or use `scripts/smoke_exam_taking.py`, which does this.
 
 **Policy upload and retrieval**
 
@@ -275,6 +300,10 @@ zsh scripts/smoke_rag.sh http://localhost:8002/api/v1
 uv run python -m scripts.smoke_mcp http://localhost:8002
 uv run python -m scripts.smoke_apply http://localhost:8002
 uv run python -m scripts.smoke_screening http://localhost:8002   # needs LLM_PROVIDER=mock
+uv run python -m scripts.smoke_notifications http://localhost:8002
+uv run python -m scripts.smoke_exams http://localhost:8002
+uv run python -m scripts.smoke_exam_taking http://localhost:8002
+uv run python -m scripts.smoke_question_bank
 ```
 
 ## Deployment (Render)

@@ -29,6 +29,9 @@ services:
         generateValue: true
       - key: ALLOW_PUBLIC_REGISTRATION
         value: "false"
+      # Personal MCQ links in emails point here (not to localhost).
+      - key: PUBLIC_BASE_URL
+        value: https://hiring-assistant-api-xtso.onrender.com
       - key: LLM_PROVIDER
         value: openai
       - key: EMBEDDINGS_PROVIDER
