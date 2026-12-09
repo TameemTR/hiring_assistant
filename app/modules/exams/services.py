@@ -3,8 +3,11 @@ import json
 import random
 import uuid
 from collections import Counter
+from datetime import UTC, datetime, timedelta
 
+from app.core.config import get_settings
 from app.core.exceptions import ConflictError, InvalidInputError, NotFoundError
+from app.core.security import hash_link_token, new_link_token
 from app.modules.auth.models import User
 from app.modules.exams.models import Exam, ExamQuestion, ExamStatus
 from app.modules.exams.question_bank import (
@@ -17,6 +20,8 @@ from app.modules.exams.repositories import ExamRepository
 from app.modules.exams.schemas import ExamPreview, ExamQuestionResponse, ExamSettings
 from app.modules.jobs.models import Job, JobStatus
 from app.modules.jobs.repositories import JobRepository
+from app.modules.notifications.services import NotificationService
+from app.modules.screening.services import DHAKA
 
 _random = random.SystemRandom()
 
@@ -175,3 +180,60 @@ class ExamService:
         if exam.status == ExamStatus.APPROVED:
             raise ConflictError("An approved exam cannot be deleted.")
         await self.exams.delete(exam)
+
+
+def exam_link_email_body(name: str, job: Job, exam: Exam, link: str) -> str:
+    start = job.mcq_starts_at.astimezone(DHAKA)
+    end = start + timedelta(minutes=exam.window_minutes)
+    return (
+        f"Dear {name},\n\n"
+        f"Your MCQ test for {job.title} at {job.company} opens on "
+        f"{start.strftime('%A, %d %B %Y at %I:%M %p')} (Bangladesh time).\n\n"
+        f"Your personal link:\n{link}\n\n"
+        f"- You can start from the opening time until {end.strftime('%I:%M %p')}. After that the link stops working.\n"
+        f"- The test has {exam.total_questions} questions and you have {exam.duration_minutes} minutes once you start.\n"
+        "- You have one attempt only. Do not share this link: it works for you alone.\n\n"
+        f"Good luck!\n{job.company} Hiring Team"
+    )
+
+
+class ExamLinkService:
+    """Creates each shortlisted applicant's one attempt and queues the personal link email."""
+
+    def __init__(self, exams: ExamRepository, notifications: NotificationService) -> None:
+        self.exams = exams
+        self.notifications = notifications
+
+    async def queue_links(self, now: datetime | None = None) -> int:
+        """Safe to run twice: an applicant who has an attempt is never picked again.
+
+        The attempt and the email are made in one transaction, so a failure leaves neither.
+        The raw token exists only inside the email text; the database keeps its hash.
+        """
+        now = now or datetime.now(UTC)
+        base = get_settings().PUBLIC_BASE_URL.rstrip("/")
+        queued = 0
+        for exam, job in await self.exams.exams_needing_links(now):
+            expires_at = job.mcq_starts_at + timedelta(minutes=exam.window_minutes)
+            for application in await self.exams.waiting_applicants(job.id):
+                token = new_link_token()
+                created = await self.exams.add_attempt_if_new(
+                    exam_id=exam.id,
+                    application_id=application.id,
+                    token_hash=hash_link_token(token),
+                    expires_at=expires_at,
+                )
+                if not created:
+                    continue
+                await self.notifications.queue(
+                    application_id=application.id,
+                    kind="exam_link",
+                    dedupe_key=f"exam_link:{application.id}",
+                    to_email=application.email,
+                    subject=f"Your MCQ test link for {job.title} at {job.company}",
+                    body=exam_link_email_body(
+                        application.full_name, job, exam, f"{base}/ui/exam.html?token={token}"
+                    ),
+                )
+                queued += 1
+        return queued

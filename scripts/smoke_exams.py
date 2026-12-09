@@ -6,6 +6,7 @@ No AI is used. Creates two jobs and deletes them at the end (their exams go with
 """
 
 import json
+import subprocess
 import sys
 import uuid
 from pathlib import Path
@@ -32,6 +33,17 @@ def read_env() -> dict[str, str]:
             key, _, value = line.partition("=")
             values[key.strip()] = value.strip().strip('"')
     return values
+
+
+def psql(env: dict[str, str], sql: str) -> str:
+    """Run SQL in the db container (the API cannot move times or statuses, a test must)."""
+    out = subprocess.run(
+        ["docker", "compose", "exec", "-T", "db", "psql", "-U", env["DB_USER"], "-d", env["DB_NAME"], "-t", "-A", "-c", sql],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return out.stdout.strip()
 
 
 def bank_lines() -> list[str]:
@@ -129,6 +141,71 @@ def main() -> None:
         check("admin deletes the draft", client.delete(f"/exams/jobs/{other}", headers=admin).status_code, 204)
         check("preview after delete", client.get(f"/exams/jobs/{other}", headers=admin).status_code, 404)
         check("upload again after delete", create(other, total_questions=3).status_code, 201)
+
+        # ---- personal links (1 hour before the start)
+        schema = env.get("DB_SCHEMA", "hiring_assistant")
+
+        def apply(job_id: str, name: str, email: str) -> str:
+            r = client.post(
+                f"/public/jobs/{job_id}/applications",
+                data={"full_name": name, "email": email},
+                files={"cv": ("cv.pdf", make_pdf(["Python developer.", "Five years of work."]), "application/pdf")},
+            )
+            assert r.status_code == 201, r.text
+            return r.json()["application_id"]
+
+        def exam_job(label: str, starts_sql: str, window: int = 60, approve: bool = True) -> tuple[str, list[str]]:
+            """A published job with an exam, 2 shortlisted applicants and 1 not shortlisted."""
+            jid = new_job(label)
+            client.patch(f"/jobs/{jid}", headers=admin, json={"status": "published"})
+            assert create(jid, total_questions=3, window_minutes=window).status_code == 201
+            if approve:
+                assert client.post(f"/exams/jobs/{jid}/approve", headers=admin).status_code == 200
+            ids = [apply(jid, f"Applicant {n}", f"{label.lower()}{n}-{uuid.uuid4().hex[:4]}@example.com") for n in (1, 2, 3)]
+            psql(env, f"update {schema}.applications set status='shortlisted' where id in ('{ids[0]}','{ids[1]}')")
+            psql(env, f"update {schema}.jobs set mcq_starts_at = {starts_sql} where id = '{jid}'")
+            return jid, ids
+
+        def attempts(ids: list[str]) -> int:
+            quoted = ",".join(f"'{i}'" for i in ids)
+            return int(psql(env, f"select count(*) from {schema}.exam_attempts where application_id in ({quoted})"))
+
+        def link_mails(ids: list[str]) -> list[dict]:
+            items = client.get("/notifications", headers=admin, params={"limit": 100}).json()["items"]
+            return [m for m in items if m["application_id"] in ids and m["kind"] == "exam_link"]
+
+        soon, soon_ids = exam_job("Soon", "now() + interval '30 minutes'", window=90)
+        later, later_ids = exam_job("Later", "now() + interval '3 hours'")
+        over, over_ids = exam_job("Over", "now() - interval '3 hours'")
+        draft, draft_ids = exam_job("Draft", "now() + interval '30 minutes'", approve=False)
+
+        check("recruiter cannot make links", client.post("/exams/send-links", headers=recruiter).status_code, 403)
+        first = client.post("/exams/send-links", headers=admin)
+        check("links are made for the 2 shortlisted applicants only", (first.status_code, first.json()), (200, {"queued": 2}))
+        check("each got one attempt", attempts(soon_ids), 2)
+        check("the not-shortlisted applicant got none", attempts(soon_ids[2:]), 0)
+        check("one link email per shortlisted applicant", len(link_mails(soon_ids)), 2)
+        check("running again makes nothing new", client.post("/exams/send-links", headers=admin).json(), {"queued": 0})
+        check("still 2 attempts and 2 emails", (attempts(soon_ids), len(link_mails(soon_ids))), (2, 2))
+        check("start is 3 hours away: no links yet", (attempts(later_ids), len(link_mails(later_ids))), (0, 0))
+        check("window already closed: no links", (attempts(over_ids), len(link_mails(over_ids))), (0, 0))
+        check("exam not approved: no links", (attempts(draft_ids), len(link_mails(draft_ids))), (0, 0))
+
+        row = psql(
+            env,
+            f"select length(a.token_hash), a.expires_at = j.mcq_starts_at + interval '90 minutes' "
+            f"from {schema}.exam_attempts a join {schema}.exams e on e.id=a.exam_id join {schema}.jobs j on j.id=e.job_id "
+            f"where a.application_id = '{soon_ids[0]}'",
+        )
+        check("token is stored as a 64 character hash, expiry = start + window", row, "64|t")
+        body = psql(env, f"select body from {schema}.email_outbox where application_id = '{soon_ids[0]}' and kind='exam_link'")
+        token = body.split("token=")[1].split()[0] if "token=" in body else ""
+        stored = psql(env, f"select count(*) from {schema}.exam_attempts where token_hash = '{token}'")
+        check("the raw token in the email is not what the database stores", (len(token) > 30, stored), (True, "0"))
+
+        # the time comes for the "Later" job: the next run makes its links
+        psql(env, f"update {schema}.jobs set mcq_starts_at = now() + interval '50 minutes' where id = '{later}'")
+        check("start within the hour: links are made", client.post("/exams/send-links", headers=admin).json(), {"queued": 2})
     finally:
         for job_id in job_ids:
             check("cleanup: delete a test job", client.delete(f"/jobs/{job_id}", headers=admin).status_code, 204)

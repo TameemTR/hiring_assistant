@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Form, Response, UploadFile, status
 
 from app.modules.auth.dependencies import AdminUser
-from app.modules.exams.dependencies import ExamServiceDep
+from app.modules.exams.dependencies import ExamLinkServiceDep, ExamServiceDep
 from app.modules.exams.question_bank import MAX_BANK_BYTES
 from app.modules.exams.schemas import ExamPreview, ExamSettings
 from app.modules.exams.services import parse_topic_split
@@ -37,6 +37,15 @@ async def create_exam(
         topic_split=parse_topic_split(topic_split),
     )
     return await service.create(job_id, admin, question_pdf.filename, data, settings)
+
+
+@router.post("/send-links")
+async def send_links(service: ExamLinkServiceDep, _admin: AdminUser) -> dict[str, int]:
+    """Make the personal links due now (1 hour before the MCQ) and queue their emails. Safe to call twice.
+
+    The background loop does this by itself; this button is for demos.
+    """
+    return {"queued": await service.queue_links()}
 
 
 @router.get("/jobs/{job_id}", response_model=ExamPreview)

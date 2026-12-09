@@ -1,3 +1,5 @@
+import hashlib
+import secrets
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -18,6 +20,16 @@ def hash_password(password: str) -> str:
 
 def verify_password(password: str, hashed_password: str) -> bool:
     return _password_hash.verify(password, hashed_password)
+
+
+def new_link_token() -> str:
+    """A long random token for a personal link (cannot be guessed)."""
+    return secrets.token_urlsafe(32)
+
+
+def hash_link_token(token: str) -> str:
+    """Only this hash is stored, so a leaked database does not leak working links."""
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def create_access_token(subject: str) -> tuple[str, int]:

@@ -6,6 +6,8 @@ import logging
 from app.core.config import get_settings
 from app.db.session import SessionLocal
 from app.integrations.email.factory import get_email_sender
+from app.modules.exams.repositories import ExamRepository
+from app.modules.exams.services import ExamLinkService
 from app.modules.jobs.repositories import JobRepository
 from app.modules.jobs.services import JobService
 from app.modules.notifications.repositories import NotificationRepository
@@ -24,6 +26,18 @@ async def run_due_work_once() -> None:
             raise
     for item in handled:
         logger.info("deadline passed: %s -> %s (%s applications)", item.title, item.new_status.value, item.applications)
+
+    # Personal MCQ links (1 hour before the start): the attempt and its email are made together.
+    async with SessionLocal() as session:
+        try:
+            notifications = NotificationService(NotificationRepository(session), get_email_sender())
+            links = await ExamLinkService(ExamRepository(session), notifications).queue_links()
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
+    if links:
+        logger.info("exam links queued: %s", links)
 
     # Queued emails are sent in the same run (rows are locked, so a second run never sends one twice).
     async with SessionLocal() as session:
