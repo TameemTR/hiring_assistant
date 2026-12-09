@@ -249,7 +249,9 @@ function jobCard(job) {
       run(e.target, async () => { await api(`/jobs/${job.id}`, { method: "PATCH", json: { status: "published" } }); await loadJobs(); });
     } }));
   }
-  card.append(extras, applicantsBox, screeningBox);
+  const examBox = el("div");
+  extras.append(el("button", { textContent: isAdmin ? "MCQ exam" : "MCQ results", onclick: (e) => run(e.target, () => showExam(job, examBox)) }));
+  card.append(extras, applicantsBox, screeningBox, examBox);
   if (user.role !== "admin") return card;
 
   const actions = el("div", { className: "row" });
@@ -329,6 +331,93 @@ async function showScreening(job, box) {
         });
       } }));
   }
+}
+
+
+// ---- MCQ: admin sets it up from a question PDF, staff read the results.
+async function showExam(job, box) {
+  const admin = user.role === "admin";
+  let exam = null;
+  if (admin) {
+    try { exam = await api(`/exams/jobs/${job.id}`); }
+    catch (e) { if (!e.message.includes("no exam yet")) throw e; }
+  }
+  const parts = [];
+  if (admin && !exam) parts.push(examForm(job, box));
+  if (exam) parts.push(examPreview(job, box, exam));
+  if (!admin || exam?.status === "approved") parts.push(await examResults(job, box, admin));
+  box.replaceChildren(...parts);
+}
+
+function examForm(job, box) {
+  const field = (label, props) => el("label", { className: "grow" }, label, el("input", props));
+  const form = el("form", { className: "card" },
+    el("h4", { textContent: "Set up the MCQ", style: "margin:0" }),
+    el("p", { className: "muted", textContent: "Upload your question PDF (format: 'Topic: X', '1. Question', 'A) option', 'Answer: B'). The questions are picked by the app, not written by AI." }),
+    el("label", {}, "Question PDF (up to 2 MB)", el("input", { type: "file", name: "question_pdf", accept: "application/pdf,.pdf", required: true })),
+    el("div", { className: "row" },
+      field("Questions in the test", { name: "total_questions", type: "number", min: 1, max: 50, value: 10, required: true }),
+      field("Minutes to answer", { name: "duration_minutes", type: "number", min: 5, max: 180, value: 30, required: true }),
+      field("Marks per question", { name: "marks_per_question", type: "number", min: 1, max: 10, value: 1, required: true }),
+      field("Minutes to start after opening", { name: "window_minutes", type: "number", min: 15, max: 1440, value: 60, required: true })),
+    field("Questions per topic (optional JSON)", { name: "topic_split", placeholder: '{"Python": 5, "SQL": 5}' }),
+    el("label", { className: "muted" }, el("input", { type: "checkbox", name: "shuffle", checked: true, style: "width:auto" }), " Shuffle questions and options for each applicant"),
+    el("p", {}, el("button", { className: "primary", textContent: "Upload and pick questions" })));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    run(event.submitter, async () => {
+      const data = new FormData(form);
+      data.set("shuffle", form.elements.shuffle.checked ? "true" : "false");
+      if (!String(data.get("topic_split") || "").trim()) data.delete("topic_split");
+      await api(`/exams/jobs/${job.id}`, { method: "POST", body: data });
+      toast("Draft exam created. Check the questions, then approve it.");
+      await showExam(job, box);
+    });
+  });
+  return form;
+}
+
+function examPreview(job, box, exam) {
+  const topics = Object.entries(exam.bank_topics).map(([t, n]) => `${t}: ${n}`).join(", ");
+  const card = el("div", { className: "card" },
+    el("div", { className: "row" }, el("strong", { className: "grow", textContent: "MCQ exam" }), el("span", { className: "badge", textContent: exam.status })),
+    el("div", { className: "muted", textContent: `${exam.total_questions} questions \u00b7 ${exam.max_score} marks \u00b7 ${exam.duration_minutes} min \u00b7 start within ${exam.window_minutes} min \u00b7 pass mark ${job.mcq_pass_mark}% \u00b7 from ${exam.source_filename} (${exam.bank_size} questions: ${topics})` }),
+    el("details", {}, el("summary", { textContent: "Selected questions (correct answer marked)" }),
+      ...exam.selected.map((q) => el("div", { className: "muted", style: "margin:6px 0" },
+        el("div", { textContent: `${q.position}. [${q.topic}] ${q.text}` }),
+        ...q.options.map((o, i) => el("div", { textContent: `${i === q.correct_index ? "\u2714" : "\u2022"} ${o}`, style: i === q.correct_index ? "color:var(--brand);font-weight:600" : "" }))))));
+  const actions = el("div", { className: "row" });
+  if (exam.status === "draft") {
+    actions.append(
+      el("button", { className: "primary", textContent: "Approve exam", onclick: (e) => run(e.target, async () => { await api(`/exams/jobs/${job.id}/approve`, { method: "POST" }); toast("Exam approved."); await showExam(job, box); }) }),
+      el("button", { className: "danger", textContent: "Delete draft", onclick: (e) => {
+        if (!confirm("Delete this draft so you can upload another PDF?")) return;
+        run(e.target, async () => { await api(`/exams/jobs/${job.id}`, { method: "DELETE" }); await showExam(job, box); });
+      } }));
+  } else {
+    actions.append(el("span", { className: "muted", textContent: job.mcq_starts_at ? `Opens ${new Date(job.mcq_starts_at).toLocaleString([], { timeZone: "Asia/Dhaka", dateStyle: "medium", timeStyle: "short" })} (Bangladesh time). Personal links go out 1 hour before.` : "The start time is set when you approve the shortlist." }));
+  }
+  card.append(actions);
+  return card;
+}
+
+async function examResults(job, box, admin) {
+  const res = await api(`/exams/jobs/${job.id}/results`);
+  const card = el("div", { className: "card" },
+    el("div", { className: "row" }, el("strong", { className: "grow", textContent: "MCQ results" }),
+      ...(admin ? [el("button", { textContent: "Send links now", title: "Make the links due now (1 hour before the start) and queue their emails", onclick: (e) => run(e.target, async () => {
+        const r = await api("/exams/send-links", { method: "POST" });
+        toast(`${r.queued} link email(s) queued. Use the email list or wait for the background run to send them.`);
+        await showExam(job, box);
+      }) })] : [])),
+    el("div", { className: "muted", textContent: `${res.links_sent} link(s) made \u00b7 ${res.submitted} submitted \u00b7 ${res.passed} passed (pass mark ${res.pass_mark}%)` }));
+  const label = { not_started: "not started", in_progress: "in progress", submitted: "submitted" };
+  res.items.forEach((i) => card.append(el("div", { className: "row" },
+    el("span", { className: "grow", textContent: `${i.applicant_name} \u00b7 ${i.applicant_email}` }),
+    el("span", { className: "muted", textContent: i.score === null ? "" : `${i.score}/${i.max_score} (${i.percent}%)` }),
+    el("span", { className: "badge", textContent: i.passed === null ? label[i.state] : i.passed ? "passed" : "failed" }))));
+  if (!res.items.length) card.append(el("p", { className: "muted", textContent: "No links yet. They are made 1 hour before the MCQ starts, for shortlisted applicants." }));
+  return card;
 }
 
 // The CV needs the login token, so fetch it and open the PDF from memory.

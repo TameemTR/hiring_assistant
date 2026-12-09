@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCQ test</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --ink:#1b2430; --muted:#667085; --line:#e3e6ea; --brand:#0f6e5c; --danger:#b42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:720px; margin:0 auto; padding:24px 16px 90px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin-bottom:14px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .muted { color:var(--muted); font-size:13px; }
+  button { font:inherit; margin-top:14px; padding:9px 18px; border:1px solid var(--brand); border-radius:8px; background:var(--brand); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:wait; }
+  .q { padding:14px 0; border-top:1px solid var(--line); }
+  .q:first-child { border-top:0; }
+  .q p { margin:0 0 8px; font-weight:600; overflow-wrap:anywhere; }
+  .opt { display:flex; gap:10px; align-items:flex-start; padding:7px 10px; border:1px solid var(--line); border-radius:8px; margin:6px 0; cursor:pointer; overflow-wrap:anywhere; }
+  .opt:has(input:checked) { border-color:var(--brand); background:#e6f2ef; }
+  #bar { position:fixed; left:0; right:0; bottom:0; display:flex; justify-content:space-between; align-items:center; padding:10px 16px; background:var(--card); border-top:1px solid var(--line); }
+  #bar button { margin:0; }
+  #timer { font-size:18px; font-variant-numeric:tabular-nums; font-weight:600; }
+  #timer.low { color:var(--danger); }
+  #message { padding:10px 12px; border-radius:8px; margin:0 0 14px; }
+  #message.error { background:#fdecea; color:var(--danger); }
+  #message.ok { background:#e6f2ef; color:var(--brand); }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div id="message" role="status" hidden></div>
+
+  <div id="intro" class="card" hidden>
+    <h1 id="title"></h1>
+    <div class="muted" id="meta"></div>
+    <p id="info"></p>
+    <p class="muted">You have one attempt only. Once you press Start the timer runs and cannot be paused. Do not close or refresh this page while you answer. If you do, you can open the same link again and continue with the time that is left.</p>
+    <button id="start" hidden>Start the test</button>
+  </div>
+
+  <form id="test" hidden>
+    <div id="questions" class="card"></div>
+  </form>
+</main>
+
+<div id="bar" hidden>
+  <span>Time left: <span id="timer">--:--</span></span>
+  <button id="submit" form="test">Submit answers</button>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const token = new URLSearchParams(location.search).get("token");
+const base = token ? `/api/v1/public/exams/${encodeURIComponent(token)}` : null;
+let deadline = 0;       // measured with performance.now(), so the computer clock does not matter
+let ticking = null;
+let finished = false;
+
+function say(text, kind) {
+  const box = $("#message");
+  box.textContent = text;
+  box.className = kind;
+  box.hidden = false;
+}
+
+async function call(path, options) {
+  const res = await fetch(base + path, options);
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error?.message || `Request failed (${res.status})`);
+  return data;
+}
+
+const when = (iso) => new Date(iso).toLocaleString([], { timeZone: "Asia/Dhaka", dateStyle: "full", timeStyle: "short" }) + " (Bangladesh time)";
+
+async function load() {
+  if (!token) return say("This link is missing its code. Please use the link from your email.", "error");
+  const info = await call("");
+  document.title = `MCQ test - ${info.job_title}`;
+  $("#title").textContent = `MCQ test: ${info.job_title}`;
+  $("#meta").textContent = `${info.company} · ${info.applicant_name}`;
+  $("#info").textContent = `${info.message} ${info.total_questions} questions, ${info.duration_minutes} minutes. Opens: ${info.opens_at ? when(info.opens_at) : "-"}. You must start before: ${when(info.closes_at)}.`;
+  $("#intro").hidden = false;
+  $("#start").hidden = !["ready", "in_progress"].includes(info.state);
+  $("#start").textContent = info.state === "in_progress" ? "Continue the test" : "Start the test";
+}
+
+function render(started) {
+  $("#questions").replaceChildren(...started.questions.map((q, n) => {
+    const box = document.createElement("div");
+    box.className = "q";
+    const title = document.createElement("p");
+    title.textContent = `${n + 1}. ${q.text}`;
+    box.append(title);
+    q.options.forEach((text, i) => {
+      const label = document.createElement("label");
+      label.className = "opt";
+      const input = Object.assign(document.createElement("input"), { type: "radio", name: q.id, value: String(i) });
+      const span = document.createElement("span");
+      span.textContent = text;
+      label.append(input, span);
+      box.append(label);
+    });
+    return box;
+  }));
+  deadline = performance.now() + started.remaining_seconds * 1000;
+  $("#intro").hidden = true;
+  $("#test").hidden = false;
+  $("#bar").hidden = false;
+  tick();
+  ticking = setInterval(tick, 500);
+}
+
+function tick() {
+  const left = Math.max(0, Math.round((deadline - performance.now()) / 1000));
+  $("#timer").textContent = `${String(Math.floor(left / 60)).padStart(2, "0")}:${String(left % 60).padStart(2, "0")}`;
+  $("#timer").classList.toggle("low", left <= 60);
+  if (left === 0 && !finished) send(true);
+}
+
+async function send(auto) {
+  if (finished) return;
+  finished = true;
+  clearInterval(ticking);
+  $("#submit").disabled = true;
+  const answers = {};
+  document.querySelectorAll("#test input:checked").forEach((input) => (answers[input.name] = Number(input.value)));
+  try {
+    const result = await call("/submit", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ answers }) });
+    $("#test").hidden = true;
+    $("#bar").hidden = true;
+    say(auto && result.on_time ? "Time is up. Your answers were submitted. " + result.message : result.message, result.on_time ? "ok" : "error");
+  } catch (e) {
+    finished = false;           // let the applicant try the button again
+    $("#submit").disabled = false;
+    say(e.message, "error");
+  }
+}
+
+$("#start").addEventListener("click", async (event) => {
+  event.target.disabled = true;
+  try {
+    render(await call("/start", { method: "POST" }));
+  } catch (e) {
+    say(e.message, "error");
+    event.target.disabled = false;
+  }
+});
+
+$("#test").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const unanswered = document.querySelectorAll(".q").length - new Set([...document.querySelectorAll("#test input:checked")].map((i) => i.name)).size;
+  if (unanswered && !confirm(`${unanswered} question(s) are not answered. Submit anyway? You cannot change your answers afterwards.`)) return;
+  send(false);
+});
+
+window.addEventListener("beforeunload", (event) => {
+  if (!finished && !$("#test").hidden) event.preventDefault();
+});
+
+load().catch((e) => say(e.message === "Failed to fetch" ? "Could not reach the server. Please try again." : e.message, "error"));
+</script>
+</body>
+</html>
