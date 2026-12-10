@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Checks sign-up when ALLOW_PUBLIC_REGISTRATION=false. Usage: zsh scripts/smoke_register.sh [base_url]
-BASE=${1:-http://localhost:8010/api/v1}
+BASE=${1:-http://localhost:8002/api/v1}
 export $(grep '^SEED_' .env | xargs)
 tok() { curl -s -X POST $BASE/auth/login --data-urlencode "username=$1" --data-urlencode "password=$2" | python3 -c "import sys,json;print(json.load(sys.stdin)['access_token'])"; }
 AH="Authorization: Bearer $(tok "$SEED_ADMIN_EMAIL" "$SEED_ADMIN_PASSWORD")"

@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Smoke test for auth + errors. Usage: zsh scripts/smoke_auth.sh [base_url]
-BASE=${1:-http://localhost:8010/api/v1}
+BASE=${1:-http://localhost:8002/api/v1}
 export $(grep '^SEED_' .env | xargs)
 ADMIN_PW=$SEED_ADMIN_PASSWORD
 REC_PW=$SEED_RECRUITER_PASSWORD

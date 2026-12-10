@@ -7,4 +7,5 @@ from app.modules.interviews.models import Interview, TermsAcceptance  # noqa: F4
 from app.modules.jobs.models import Job  # noqa: F401
 from app.modules.knowledge.models import KnowledgeChunk  # noqa: F401
 from app.modules.notifications.models import EmailOutbox  # noqa: F401
+from app.modules.posts.models import JobPost  # noqa: F401
 from app.modules.screening.models import ScreeningResult  # noqa: F401

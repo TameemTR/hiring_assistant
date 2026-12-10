@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Smoke test for the chat endpoint (mock or real provider). Usage: zsh scripts/smoke_chat.sh [base_url]
-BASE=${1:-http://localhost:8010/api/v1}
+BASE=${1:-http://localhost:8002/api/v1}
 export $(grep '^SEED_' .env | xargs)
 code() { curl -s -o /tmp/smoke_body -w '%{http_code}' "$@"; }
 show() { printf '%-46s expected %s got %s\n' "$1" "$2" "$3"; }

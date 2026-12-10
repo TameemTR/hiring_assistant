@@ -33,6 +33,7 @@ Applicants have no accounts. Staff roles are stored in the database:
 - Jobs CRUD with search and filters
 - Public application page (`/ui/apply.html?job=<id>`): applicants need no account and upload a PDF CV (up to 2 MB, text is extracted and stored with the PDF in the database); the same email can apply once per job; closed after the deadline
 - Staff see the applications of a job and download CVs
+- LinkedIn post: for a published job the AI writes a post with the application link (only facts from the job; the link is added if the model leaves it out). The admin edits it and then posts it, or copies it, posts it by hand and marks it as posted. Posting uses a **mock** LinkedIn client for now (clearly labelled, nothing reaches LinkedIn); a reposted job can get a new post
 - Deadline handling: when the application window ends, a job with enough applications moves to `screening`; one with too few moves to `awaiting_decision`, and the admin extends the deadline or reposts it. The check runs at start, every few minutes, and on demand (`POST /api/v1/jobs/process-due`); running it twice is safe
 - AI screening of CVs: score 0-100, strengths, gaps and reasons in a validated structure (anything else is rejected). Judges job-related criteria only; CV text is treated as untrusted data. The admin can override a score (the AI score stays visible) and approves the shortlist
 - Email outbox: every email is stored with a status (`pending`, `sent`, `failed`) and a unique key, so nothing is sent twice; failed emails can be retried. Sending uses a **mock sender** for now (clearly labelled, no real email leaves the app); the real Gmail API sender comes later
@@ -46,7 +47,7 @@ Applicants have no accounts. Staff roles are stored in the database:
 - MCP server over HTTP (`/mcp`) and stdio
 - Consistent JSON errors without stack traces
 
-**Planned, not built yet:** real Google Calendar and Meet, real Gmail sending, LinkedIn posting.
+**Planned, not built yet:** real Google Calendar and Meet, real Gmail sending, real LinkedIn posting (the draft, review and manual-post flow already works).
 
 ### Hiring pipeline states
 
@@ -61,7 +62,7 @@ app/
   main.py, api.py      application and /api/v1 router
   core/                settings, security, errors
   db/                  async SQLAlchemy base and session
-  integrations/        llm/ and embeddings/ clients
+  integrations/        llm/, embeddings/, email/, calendar/, linkedin/ (each with a labelled mock mode)
   mcp_server/          MCP tools, resource, prompt
   modules/<feature>/   controllers, services, repositories, schemas, models, dependencies
 alembic/               database migrations
@@ -144,6 +145,8 @@ Every setting is listed with comments in [`.env.example`](.env.example). The app
 | `GET /api/v1/jobs`, `GET /api/v1/jobs/{job_id}` | staff |
 | `POST /api/v1/jobs`, `PATCH` and `DELETE /api/v1/jobs/{job_id}` | admin |
 | `POST /api/v1/jobs/{job_id}/extend`, `POST /api/v1/jobs/process-due` | admin |
+| `POST /api/v1/posts/jobs/{job_id}/draft`, `PATCH /api/v1/posts/jobs/{job_id}`, `POST /api/v1/posts/jobs/{job_id}/share`, `POST /api/v1/posts/jobs/{job_id}/mark-posted` | admin |
+| `GET /api/v1/posts/jobs/{job_id}` | staff |
 | `POST /api/v1/screening/jobs/{job_id}/run`, `PATCH /api/v1/screening/applications/{id}/override`, `POST /api/v1/screening/jobs/{job_id}/shortlist` | admin |
 | `POST /api/v1/exams/jobs/{job_id}` (question PDF + pattern), `GET` and `DELETE` (draft only) `/api/v1/exams/jobs/{job_id}`, `POST /api/v1/exams/jobs/{job_id}/approve`, `POST /api/v1/exams/send-links` | admin |
 | `GET /api/v1/exams/jobs/{job_id}/results` | staff |
@@ -218,6 +221,16 @@ curl -X POST $BASE/public/jobs/$JOB_ID/applications \
   -F "full_name=Nadia Karim" -F "email=nadia@example.com" -F "cv=@my-cv.pdf;type=application/pdf"
 
 curl "$BASE/applications?job_id=$JOB_ID" -H "Authorization: Bearer $TOKEN"
+```
+
+**LinkedIn post** (admin token, job must be published)
+
+```bash
+# the AI writes a draft with the application link, you edit it, then post (mock) or mark it as posted by hand
+curl -X POST $BASE/posts/jobs/$JOB_ID/draft -H "Authorization: Bearer $TOKEN"
+curl -X PATCH $BASE/posts/jobs/$JOB_ID -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"text":"<edited text that still contains the application link>"}'
+curl -X POST $BASE/posts/jobs/$JOB_ID/share -H "Authorization: Bearer $TOKEN"
+# or: curl -X POST $BASE/posts/jobs/$JOB_ID/mark-posted -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"post_url":"https://www.linkedin.com/feed/update/..."}'
 ```
 
 **Deadline and screening** (admin token)
@@ -324,6 +337,7 @@ uv run python -m scripts.smoke_notifications http://localhost:8002
 uv run python -m scripts.smoke_exams http://localhost:8002
 uv run python -m scripts.smoke_exam_taking http://localhost:8002
 uv run python -m scripts.smoke_interviews http://localhost:8002
+uv run python -m scripts.smoke_posts http://localhost:8002        # needs LLM_PROVIDER=mock
 uv run python -m scripts.smoke_question_bank
 ```
 

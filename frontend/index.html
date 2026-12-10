@@ -249,11 +249,15 @@ function jobCard(job) {
       run(e.target, async () => { await api(`/jobs/${job.id}`, { method: "PATCH", json: { status: "published" } }); await loadJobs(); });
     } }));
   }
+  const postBox = el("div");
+  if (job.status !== "draft") {
+    extras.append(el("button", { textContent: "LinkedIn post", onclick: (e) => run(e.target, () => showPost(job, postBox)) }));
+  }
   const examBox = el("div");
   extras.append(el("button", { textContent: isAdmin ? "MCQ exam" : "MCQ results", onclick: (e) => run(e.target, () => showExam(job, examBox)) }));
   const interviewBox = el("div");
   extras.append(el("button", { textContent: "Interviews", onclick: (e) => run(e.target, () => showInterviews(job, interviewBox)) }));
-  card.append(extras, applicantsBox, screeningBox, examBox, interviewBox);
+  card.append(extras, applicantsBox, postBox, screeningBox, examBox, interviewBox);
   if (user.role !== "admin") return card;
 
   const actions = el("div", { className: "row" });
@@ -420,6 +424,64 @@ async function examResults(job, box, admin) {
     el("span", { className: "badge", textContent: i.passed === null ? label[i.state] : i.passed ? "passed" : "failed" }))));
   if (!res.items.length) card.append(el("p", { className: "muted", textContent: "No links yet. They are made 1 hour before the MCQ starts, for shortlisted applicants." }));
   return card;
+}
+
+// ---- LinkedIn post: the AI drafts it with the form link, the admin edits it, then posts (mock) or marks it posted.
+async function showPost(job, box) {
+  const admin = user.role === "admin";
+  let post = null;
+  try { post = await api(`/posts/jobs/${job.id}`); } catch (e) { /* no draft yet */ }
+  const card = el("div", { className: "card" }, el("div", { className: "row" },
+    el("strong", { className: "grow", textContent: "LinkedIn post" }),
+    post ? el("span", { className: "badge", textContent: post.status }) : ""));
+  const write = el("button", { className: "primary", textContent: post ? "Write again with AI" : "Write with AI", onclick: (e) => run(e.target, async () => {
+    await api(`/posts/jobs/${job.id}/draft`, { method: "POST" });
+    await showPost(job, box);
+  }) });
+  if (!post) {
+    card.append(el("p", { className: "muted", textContent: admin ? "No post yet. The AI writes one with the application link; you review it before anything is posted." : "No post yet." }));
+    if (admin && job.status === "published") card.append(write);
+    box.replaceChildren(card);
+    return;
+  }
+  const text = el("textarea", { rows: 9, value: post.text, readOnly: !admin || post.status !== "draft" });
+  card.append(text, el("p", { className: "muted", textContent: `Application link: ${post.apply_url}` }));
+  if (post.status === "posted") {
+    card.append(el("p", { className: "muted", textContent: `Posted (${post.posted_via === "mock" ? "MOCK - not really on LinkedIn" : post.posted_via}) on ${dhaka(post.posted_at)}` }));
+    if (post.post_url) card.append(el("a", { href: post.post_url, target: "_blank", rel: "noopener", textContent: post.post_url }));
+    if (admin && job.status === "published") card.append(el("p", { className: "muted", textContent: "To post again, repost the job first." }));
+  } else if (admin) {
+    const row = el("div", { className: "row" });
+    row.append(
+      el("button", { textContent: "Save edits", onclick: (e) => run(e.target, async () => {
+        await api(`/posts/jobs/${job.id}`, { method: "PATCH", json: { text: text.value } });
+        toast("Saved.");
+      }) }),
+      el("button", { textContent: "Copy text", onclick: async () => {
+        try { await navigator.clipboard.writeText(text.value); toast("Copied."); } catch (e) { toast("Copy failed: select the text and copy it."); }
+      } }),
+      el("button", { className: "primary", textContent: "Post to LinkedIn (mock)", onclick: (e) => {
+        if (!confirm("Post this text?")) return;
+        run(e.target, async () => {
+          if (text.value !== post.text) await api(`/posts/jobs/${job.id}`, { method: "PATCH", json: { text: text.value } });
+          await api(`/posts/jobs/${job.id}/share`, { method: "POST" });
+          await showPost(job, box);
+        });
+      } }),
+      el("button", { textContent: "I posted it myself", onclick: (e) => {
+        const url = prompt("Link to your LinkedIn post (optional):", "");
+        if (url === null) return;
+        run(e.target, async () => {
+          if (text.value !== post.text) await api(`/posts/jobs/${job.id}`, { method: "PATCH", json: { text: text.value } });
+          await api(`/posts/jobs/${job.id}/mark-posted`, { method: "POST", json: url.trim() ? { post_url: url.trim() } : {} });
+          await showPost(job, box);
+        });
+      } }),
+    );
+    if (job.status === "published") row.append(write);
+    card.append(row);
+  }
+  box.replaceChildren(card);
 }
 
 // ---- Interviews: the admin approves who passed the MCQ, staff add feedback, the admin decides.

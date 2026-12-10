@@ -31,6 +31,8 @@ class MockLLMClient:
             return self._text(f"{MOCK_LABEL} Tool result: {last['output'][:1500]}")
 
         question = str(last.get("content", ""))
+        if question.startswith("<job>"):
+            return self._text(self._job_post(question))
         name = self._pick_tool(question.lower())
         if tools and name:
             call_id = "mock-call-1"
@@ -67,6 +69,20 @@ class MockLLMClient:
                 "gaps": [f"No mention of {s}" for s in missing[:5]],
                 "reasons": f"{MOCK_LABEL} Matched {len(matched)} of {len(skills)} required skills by keyword.",
             }
+        )
+
+    @staticmethod
+    def _job_post(prompt: str) -> str:
+        """A fixed-template LinkedIn post built from the job fields. Not real AI."""
+        def field(name: str) -> str:
+            found = re.search(rf"^{name}: (.*)$", prompt, re.MULTILINE)
+            return found.group(1).strip() if found else ""
+
+        return (
+            f"{MOCK_LABEL}\n\nWe're hiring: {field('Title')} at {field('Company')} ({field('Location')}).\n\n"
+            f"Skills we need: {field('Required skills')}.\n"
+            f"Applications close on {field('Applications close')}.\n\n"
+            f"Apply here: {field('APPLY_LINK')}\n\n#hiring #jobs #bangladesh"
         )
 
     @staticmethod
