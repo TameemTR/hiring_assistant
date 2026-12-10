@@ -16,7 +16,7 @@ async def main() -> None:
         raise SystemExit("Set SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD in .env first.")
 
     wanted = [
-        (settings.SEED_ADMIN_EMAIL, settings.SEED_ADMIN_PASSWORD, "Nusrat Jahan", UserRole.ADMIN)
+        (settings.SEED_ADMIN_EMAIL, settings.SEED_ADMIN_PASSWORD, "Tameem Rahman", UserRole.ADMIN)
     ]
     if settings.SEED_RECRUITER_EMAIL and settings.SEED_RECRUITER_PASSWORD:
         wanted.append(
@@ -42,6 +42,9 @@ async def main() -> None:
                     )
                 )
                 created += 1
+            elif exists.full_name != full_name:
+                # Only the display name is kept in sync. Passwords are never changed here.
+                exists.full_name = full_name
         await session.commit()
 
     print(f"Created {created} new users.")
