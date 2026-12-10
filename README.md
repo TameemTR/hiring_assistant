@@ -38,17 +38,19 @@ Applicants have no accounts. Staff roles are stored in the database:
 - Email outbox: every email is stored with a status (`pending`, `sent`, `failed`) and a unique key, so nothing is sent twice; failed emails can be retried. Sending uses a **mock sender** for now (clearly labelled, no real email leaves the app); the real Gmail API sender comes later
 - Shortlist email: each shortlisted applicant gets one email with the MCQ date (Bangladesh time)
 - MCQ exam: the admin uploads a question PDF and sets the pattern (number of questions, minutes, marks, optional questions per topic). The app picks the questions by code (no AI writes or changes them), the admin reviews and approves. One hour before the start each shortlisted applicant gets a personal link by email (only a hash of it is stored, it expires when the start window closes). The applicant opens `/ui/exam.html?token=...`, has one attempt, a server-checked timer and shuffled questions; answers are graded by code and the applicant is not shown the score. Staff see scores and pass or fail against the job's pass mark
-- Simple web UI at `/ui/` (login, jobs, applications, screening, MCQ setup and results, assistant chat, policy)
+- Interviews: the admin approves the applicants who passed the MCQ. Each gets the first free slot in the HR calendar (Sunday to Thursday, 10:00-17:00 Bangladesh time, 30 minutes) and an email with the date. The calendar event is created **without guests**, so the Meet link is not shared early. 12 hours before the interview (or at once if it is closer) the guests are invited and the applicant and HR each get an email with the Meet link. The calendar is a **mock** for now (clearly labelled; the link it makes is not a real meeting); Google Calendar and Meet come later
+- Interview result: the interviewer (recruiter or admin) records notes, a rating from 1 to 5 and a recommendation; the admin makes the final decision, which may differ from the recommendation and cannot be changed. Selected applicants get a congratulations email with a personal terms and conditions link (valid 7 days, only a hash is stored); they open `/ui/terms.html?token=...`, type their name and tick the box, and the answer is saved with the time. Others get a thank-you email. The terms text is a **sample** in `app/modules/interviews/terms.py`
+- Simple web UI at `/ui/` (login, jobs, applications, screening, MCQ setup and results, interviews, assistant chat, policy)
 - "Hiring Assistant" chat (multi-turn) with database tools: `search_applications`, `get_job_pipeline_stats`, `search_policies`
 - RAG over the company hiring policy; it says so when the policy does not cover a question
 - MCP server over HTTP (`/mcp`) and stdio
 - Consistent JSON errors without stack traces
 
-**Planned, not built yet:** approving who passed the MCQ, calendar and interview scheduling (Google Calendar and Meet), real Gmail sending, LinkedIn posting.
+**Planned, not built yet:** real Google Calendar and Meet, real Gmail sending, LinkedIn posting.
 
 ### Hiring pipeline states
 
-Job: `draft` -> `published` -> (deadline) -> `screening`, or `awaiting_decision` -> extend / repost -> `published` again. Application: `submitted` -> `screened` -> `shortlisted`. Exam: `draft` -> `approved`; each applicant's attempt is `not started` -> `in progress` -> `submitted`.
+Job: `draft` -> `published` -> (deadline) -> `screening`, or `awaiting_decision` -> extend / repost -> `published` again. Application: `submitted` -> `screened` -> `shortlisted` -> `interview_scheduled` -> `selected` or `not_selected`. Exam: `draft` -> `approved`; each applicant's attempt is `not started` -> `in progress` -> `submitted`.
 
 Screening costs one AI call per CV, so it is started by the admin (up to 20 CVs per run, run again for more) and never repeats a CV that already has a result.
 
@@ -145,6 +147,9 @@ Every setting is listed with comments in [`.env.example`](.env.example). The app
 | `POST /api/v1/screening/jobs/{job_id}/run`, `PATCH /api/v1/screening/applications/{id}/override`, `POST /api/v1/screening/jobs/{job_id}/shortlist` | admin |
 | `POST /api/v1/exams/jobs/{job_id}` (question PDF + pattern), `GET` and `DELETE` (draft only) `/api/v1/exams/jobs/{job_id}`, `POST /api/v1/exams/jobs/{job_id}/approve`, `POST /api/v1/exams/send-links` | admin |
 | `GET /api/v1/exams/jobs/{job_id}/results` | staff |
+| `POST /api/v1/interviews/jobs/{job_id}/approve`, `POST /api/v1/interviews/send-links`, `POST /api/v1/interviews/{id}/decision` | admin |
+| `GET /api/v1/interviews/jobs/{job_id}`, `POST /api/v1/interviews/{id}/feedback` | staff |
+| `GET /api/v1/public/terms/{token}`, `POST /api/v1/public/terms/{token}/accept` | the selected applicant's personal link |
 | `GET /api/v1/notifications`, `POST /api/v1/notifications/send-pending`, `POST /api/v1/notifications/{id}/retry` | staff (list), admin (send, retry) |
 | `GET /api/v1/public/exams/{token}`, `POST /api/v1/public/exams/{token}/start`, `POST /api/v1/public/exams/{token}/submit` | the applicant's personal link |
 | `GET /api/v1/screening/jobs/{job_id}/results` | staff |
@@ -245,7 +250,22 @@ curl -X POST $BASE/notifications/send-pending -H "Authorization: Bearer $TOKEN"
 curl $BASE/exams/jobs/$JOB_ID/results -H "Authorization: Bearer $TOKEN"
 ```
 
-In mock mode the email text is not shown. The link is only in the stored email body, so to try an exam locally read it from the database, or use `scripts/smoke_exam_taking.py`, which does this.
+```bash
+# approve applicants who passed the MCQ (each gets a free slot and a date email), list, make the Meet links due now
+curl -X POST $BASE/interviews/jobs/$JOB_ID/approve -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d '{"application_ids":["<application-id>"]}'
+curl $BASE/interviews/jobs/$JOB_ID -H "Authorization: Bearer $TOKEN"
+curl -X POST $BASE/interviews/send-links -H "Authorization: Bearer $TOKEN"
+
+# after the interview: feedback, then the admin's final decision (selected or not_selected)
+curl -X POST $BASE/interviews/$INTERVIEW_ID/feedback -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"feedback":"Strong Python and clear communication.","rating":4,"recommendation":"select"}'
+curl -X POST $BASE/interviews/$INTERVIEW_ID/decision -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d '{"decision":"selected"}'
+```
+
+In mock mode the email text is not shown. The link is only in the stored email body, so to try an exam locally read it from the database, or use `scripts/smoke_exam_taking.py`, which does this. The same goes for the interview and terms links (`scripts/smoke_interviews.py`).
 
 **Policy upload and retrieval**
 
@@ -303,6 +323,7 @@ uv run python -m scripts.smoke_screening http://localhost:8002   # needs LLM_PRO
 uv run python -m scripts.smoke_notifications http://localhost:8002
 uv run python -m scripts.smoke_exams http://localhost:8002
 uv run python -m scripts.smoke_exam_taking http://localhost:8002
+uv run python -m scripts.smoke_interviews http://localhost:8002
 uv run python -m scripts.smoke_question_bank
 ```
 

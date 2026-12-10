@@ -251,7 +251,9 @@ function jobCard(job) {
   }
   const examBox = el("div");
   extras.append(el("button", { textContent: isAdmin ? "MCQ exam" : "MCQ results", onclick: (e) => run(e.target, () => showExam(job, examBox)) }));
-  card.append(extras, applicantsBox, screeningBox, examBox);
+  const interviewBox = el("div");
+  extras.append(el("button", { textContent: "Interviews", onclick: (e) => run(e.target, () => showInterviews(job, interviewBox)) }));
+  card.append(extras, applicantsBox, screeningBox, examBox, interviewBox);
   if (user.role !== "admin") return card;
 
   const actions = el("div", { className: "row" });
@@ -418,6 +420,111 @@ async function examResults(job, box, admin) {
     el("span", { className: "badge", textContent: i.passed === null ? label[i.state] : i.passed ? "passed" : "failed" }))));
   if (!res.items.length) card.append(el("p", { className: "muted", textContent: "No links yet. They are made 1 hour before the MCQ starts, for shortlisted applicants." }));
   return card;
+}
+
+// ---- Interviews: the admin approves who passed the MCQ, staff add feedback, the admin decides.
+const dhaka = (value) => new Date(value).toLocaleString([], { timeZone: "Asia/Dhaka", dateStyle: "medium", timeStyle: "short" });
+
+async function showInterviews(job, box) {
+  const admin = user.role === "admin";
+  const list = await api(`/interviews/jobs/${job.id}`);
+  let passed = [];
+  if (admin) {
+    try {
+      const res = await api(`/exams/jobs/${job.id}/results`);
+      const have = new Set(list.items.map((i) => i.application_id));
+      passed = res.items.filter((i) => i.passed === true && !have.has(i.application_id));
+    } catch (e) { /* no exam yet, so nobody to approve */ }
+  }
+  const parts = [];
+  if (admin) parts.push(approvePanel(job, box, passed));
+  parts.push(interviewList(job, box, list.items, admin));
+  box.replaceChildren(...parts);
+}
+
+function approvePanel(job, box, passed) {
+  const card = el("div", { className: "card" },
+    el("div", { className: "row" }, el("strong", { className: "grow", textContent: "Approve for interview" }),
+      el("button", { textContent: "Send links now", title: "Invite guests and email the Meet link for interviews starting within 12 hours", onclick: (e) => run(e.target, async () => {
+        const r = await api("/interviews/send-links", { method: "POST" });
+        toast(`${r.queued} interview link(s) queued.`);
+        await showInterviews(job, box);
+      }) })));
+  if (!passed.length) {
+    card.append(el("p", { className: "muted", textContent: "Nobody is waiting. Applicants who pass the MCQ appear here." }));
+    return card;
+  }
+  const picked = new Set();
+  passed.forEach((p) => card.append(el("label", { className: "row" },
+    el("input", { type: "checkbox", onchange: (e) => (e.target.checked ? picked.add(p.application_id) : picked.delete(p.application_id)) }),
+    el("span", { className: "grow", textContent: `${p.applicant_name} \u00b7 ${p.applicant_email}` }),
+    el("span", { className: "muted", textContent: `${p.score}/${p.max_score} (${p.percent}%)` }))));
+  const notBefore = el("input", { type: "datetime-local", title: "Not earlier than (Bangladesh time). Empty = at least 24 hours from now.", style: "width:auto" });
+  card.append(el("div", { className: "row" },
+    el("label", { className: "muted", textContent: "Not before (Bangladesh time, optional): " }),
+    notBefore,
+    el("button", { className: "primary", textContent: "Approve selected", onclick: (e) => run(e.target, async () => {
+      if (!picked.size) return toast("Tick at least one applicant.");
+      const body = { application_ids: [...picked] };
+      if (notBefore.value) body.not_before = `${notBefore.value}:00+06:00`;
+      const r = await api(`/interviews/jobs/${job.id}/approve`, { method: "POST", json: body });
+      toast(`${r.scheduled} interview(s) scheduled, ${r.emails_queued} email(s) queued.`);
+      await showInterviews(job, box);
+    }) })));
+  return card;
+}
+
+function interviewStatus(i) {
+  if (i.decision) return i.decision === "selected" ? "selected" : "not selected";
+  if (i.feedback_at) return "feedback in";
+  return i.link_sent_at ? "link sent" : "scheduled";
+}
+
+function interviewList(job, box, items, admin) {
+  const card = el("div", { className: "card" }, el("strong", { textContent: "Interviews" }));
+  if (!items.length) card.append(el("p", { className: "muted", textContent: "No interviews yet." }));
+  items.forEach((i) => {
+    const row = el("div", { className: "card" },
+      el("div", { className: "row" },
+        el("strong", { className: "grow", textContent: `${i.applicant_name} \u00b7 ${i.applicant_email}` }),
+        ...(i.terms_status ? [el("span", { className: "badge", textContent: `terms: ${i.terms_status}` })] : []),
+        el("span", { className: "badge", textContent: interviewStatus(i) })),
+      el("div", { className: "muted", textContent: `${dhaka(i.scheduled_at)} (Bangladesh time) \u00b7 ${i.provider === "mock" ? "MOCK calendar" : "Google Calendar"}` }));
+    if (i.link_sent_at) row.append(el("div", { className: "muted", textContent: `Meet link: ${i.meet_link}` }));
+    if (i.feedback) row.append(el("p", { textContent: `Rating ${i.rating}/5 \u00b7 recommends: ${i.recommendation}. ${i.feedback}` }));
+    const formBox = el("div");
+    const actions = el("div", { className: "row" });
+    if (!i.decision) actions.append(el("button", { textContent: i.feedback ? "Change feedback" : "Add feedback", onclick: () => formBox.replaceChildren(feedbackForm(job, box, i)) }));
+    if (admin && i.feedback_at && !i.decision) {
+      const decide = (decision, label) => (e) => {
+        if (!confirm(`${label} ${i.applicant_name}? This is final and an email is sent.`)) return;
+        run(e.target, async () => {
+          await api(`/interviews/${i.interview_id}/decision`, { method: "POST", json: { decision } });
+          toast("Decision saved. The email is queued.");
+          await showInterviews(job, box);
+        });
+      };
+      actions.append(el("button", { className: "primary", textContent: "Select", onclick: decide("selected", "Select") }));
+      actions.append(el("button", { className: "danger", textContent: "Do not select", onclick: decide("not_selected", "Do not select") }));
+    }
+    row.append(actions, formBox);
+    card.append(row);
+  });
+  return card;
+}
+
+function feedbackForm(job, box, i) {
+  const text = el("textarea", { placeholder: "Job-related notes: skills, experience, communication (10+ characters)", value: i.feedback || "" });
+  const rating = el("select", {}, ...[1, 2, 3, 4, 5].map((n) => el("option", { value: String(n), textContent: `${n} / 5`, selected: n === (i.rating || 3) })));
+  const recommendation = el("select", {},
+    el("option", { value: "select", textContent: "Recommend: select", selected: i.recommendation !== "reject" }),
+    el("option", { value: "reject", textContent: "Recommend: reject", selected: i.recommendation === "reject" }));
+  return el("div", {}, text, el("div", { className: "row" }, rating, recommendation,
+    el("button", { className: "primary", textContent: "Save feedback", onclick: (e) => run(e.target, async () => {
+      await api(`/interviews/${i.interview_id}/feedback`, { method: "POST", json: { feedback: text.value, rating: Number(rating.value), recommendation: recommendation.value } });
+      toast("Feedback saved.");
+      await showInterviews(job, box);
+    }) })));
 }
 
 // The CV needs the login token, so fetch it and open the PDF from memory.
