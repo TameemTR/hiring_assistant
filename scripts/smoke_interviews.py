@@ -240,6 +240,59 @@ def main() -> None:
         # The emails really go out (mock sender)
         client.post("/notifications/send-pending", headers=admin)
         check("the link emails are sent", psql(f"select string_agg(distinct status, ',') from {schema}.email_outbox where kind in ('interview_link','interview_link_hr') and application_id in ('{people['Aisha']}','{people['Bilal']}')"), "sent")
+
+        # ---- step (h): interviewer feedback and the admin's final decision
+        by_app = {i["application_id"]: i["interview_id"] for i in client.get(f"/interviews/jobs/{job}", headers=admin).json()["items"]}
+        aisha_i, bilal_i, eshan_i = by_app[people["Aisha"]], by_app[people["Bilal"]], by_app[extra]
+        good = {"feedback": "Strong Python and clear communication.", "rating": 4, "recommendation": "select"}
+
+        def feedback(interview_id, headers, body=good):
+            return client.post(f"/interviews/{interview_id}/feedback", headers=headers, json=body)
+
+        def decide(interview_id, headers, decision):
+            return client.post(f"/interviews/{interview_id}/decision", headers=headers, json={"decision": decision})
+
+        def app_status(app_id: str) -> str:
+            return psql(f"select status from {schema}.applications where id = '{app_id}'")
+
+        check("feedback needs a login", client.post(f"/interviews/{eshan_i}/feedback", json=good).status_code, 401)
+        check("decision needs a login", client.post(f"/interviews/{eshan_i}/decision", json={"decision": "selected"}).status_code, 401)
+        check("unknown interview (feedback)", feedback(uuid.uuid4(), recruiter).status_code, 404)
+        check("unknown interview (decision)", decide(uuid.uuid4(), admin, "selected").status_code, 404)
+        check("rating 6 is refused", feedback(eshan_i, recruiter, good | {"rating": 6}).status_code, 422)
+        check("rating 0 is refused", feedback(eshan_i, recruiter, good | {"rating": 0}).status_code, 422)
+        check("too short feedback is refused", feedback(eshan_i, recruiter, good | {"feedback": "ok"}).status_code, 422)
+        check("unknown recommendation is refused", feedback(eshan_i, recruiter, good | {"recommendation": "maybe"}).status_code, 422)
+        check("unknown decision is refused", decide(eshan_i, admin, "maybe").status_code, 422)
+
+        check("no feedback before the interview starts", feedback(aisha_i, recruiter).status_code, 409)
+        check("no decision without feedback", decide(eshan_i, admin, "selected").status_code, 409)
+
+        # Eshan: his interview is over, so feedback is allowed
+        saved = feedback(eshan_i, recruiter)
+        check("a recruiter records feedback", saved.status_code, 200)
+        check("feedback is returned", (saved.json()["rating"], saved.json()["recommendation"], saved.json()["feedback_at"] is not None), (4, "select", True))
+        check("who wrote it is stored", psql(f"select feedback_by is not null from {schema}.interviews where id = '{eshan_i}'"), "t")
+        again = feedback(eshan_i, admin, good | {"rating": 5, "feedback": "Updated notes after a second look."})
+        check("feedback can be changed before the decision", (again.status_code, again.json()["rating"]), (200, 5))
+        check("the application is not decided yet", app_status(extra), "interview_scheduled")
+        check("a recruiter cannot decide", decide(eshan_i, recruiter, "selected").status_code, 403)
+        done = decide(eshan_i, admin, "selected")
+        check("the admin decides", (done.status_code, done.json()["decision"], done.json()["decided_at"] is not None), (200, "selected", True))
+        check("the application is selected", app_status(extra), "selected")
+        check("deciding twice is refused", decide(eshan_i, admin, "not_selected").status_code, 409)
+        check("the decision did not change", app_status(extra), "selected")
+        check("feedback after the decision is refused", feedback(eshan_i, recruiter).status_code, 409)
+
+        # Bilal: the admin may decide differently from the recommendation
+        psql(f"update {schema}.interviews set scheduled_at = now() - interval '2 hours', ends_at = now() - interval '90 minutes' where id = '{bilal_i}'")
+        check("an admin can record feedback too", feedback(bilal_i, admin, good | {"recommendation": "select"}).status_code, 200)
+        rejected = decide(bilal_i, admin, "not_selected")
+        check("the admin overrides the recommendation", (rejected.status_code, rejected.json()["decision"], rejected.json()["recommendation"]), (200, "not_selected", "select"))
+        check("the application is not_selected", app_status(people["Bilal"]), "not_selected")
+        check("Aisha is untouched", (app_status(people["Aisha"]), decide(aisha_i, admin, "selected").status_code), ("interview_scheduled", 409))
+        listed_after = {i["application_id"]: i for i in client.get(f"/interviews/jobs/{job}", headers=recruiter).json()["items"]}
+        check("the list shows feedback and decisions", (listed_after[extra]["decision"], listed_after[people["Bilal"]]["decision"], listed_after[people["Aisha"]]["decision"]), ("selected", "not_selected", None))
     finally:
         check("cleanup: delete the test job", client.delete(f"/jobs/{job}", headers=admin).status_code, 204)
 

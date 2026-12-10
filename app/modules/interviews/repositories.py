@@ -61,6 +61,17 @@ class InterviewRepository:
         )
         return [(i, a, j) for i, a, j in result.all()]
 
+    async def get_for_update(self, interview_id: uuid.UUID) -> tuple[Interview, Application] | None:
+        """One interview with its applicant, row locked so two people cannot save at the same moment."""
+        result = await self.session.execute(
+            select(Interview, Application)
+            .join(Application, Application.id == Interview.application_id)
+            .where(Interview.id == interview_id)
+            .with_for_update(of=Interview)
+        )
+        row = result.first()
+        return (row[0], row[1]) if row else None
+
     async def add(self, interview: Interview) -> Interview:
         self.session.add(interview)
         await self.session.flush()

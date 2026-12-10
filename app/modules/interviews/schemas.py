@@ -1,5 +1,6 @@
 import uuid
 from datetime import UTC, datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -17,6 +18,28 @@ class ApproveRequest(BaseModel):
         if value is not None and value.tzinfo is None:
             raise ValueError("not_before needs a time zone, for example +06:00")
         return value.astimezone(UTC) if value else None
+
+
+class FeedbackRequest(BaseModel):
+    """The interviewer's notes. Job-related points only: skills, experience, communication."""
+
+    feedback: str = Field(min_length=10, max_length=4000)
+    rating: int = Field(ge=1, le=5)
+    recommendation: Literal["select", "reject"]
+
+    @field_validator("feedback")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 10:
+            raise ValueError("feedback must have at least 10 characters")
+        return value
+
+
+class DecisionRequest(BaseModel):
+    """The admin's final decision. It may differ from the interviewer's recommendation."""
+
+    decision: Literal["selected", "not_selected"]
 
 
 class InterviewResponse(BaseModel):

@@ -4,7 +4,15 @@ from fastapi import APIRouter
 
 from app.modules.auth.dependencies import AdminUser, StaffUser
 from app.modules.interviews.dependencies import InterviewLinkServiceDep, InterviewServiceDep
-from app.modules.interviews.schemas import ApproveRequest, ApproveResult, InterviewListResponse, LinkRunResult
+from app.modules.interviews.schemas import (
+    ApproveRequest,
+    ApproveResult,
+    DecisionRequest,
+    FeedbackRequest,
+    InterviewListResponse,
+    InterviewResponse,
+    LinkRunResult,
+)
 
 router = APIRouter(prefix="/interviews", tags=["interviews"])
 
@@ -22,6 +30,22 @@ async def send_interview_links(service: InterviewLinkServiceDep, _admin: AdminUs
     """Run now (for demos): interviews starting within 12 hours get their guests invited and the Meet link emailed.
     Safe to run twice. The background loop does the same on its own."""
     return LinkRunResult(queued=await service.send_links())
+
+
+@router.post("/{interview_id}/feedback", response_model=InterviewResponse)
+async def record_feedback(
+    interview_id: uuid.UUID, data: FeedbackRequest, service: InterviewServiceDep, user: StaffUser
+):
+    """Interviewer feedback: notes, rating 1-5 and a recommendation. After the interview starts, before the decision."""
+    return await service.add_feedback(interview_id, user.id, data)
+
+
+@router.post("/{interview_id}/decision", response_model=InterviewResponse)
+async def final_decision(
+    interview_id: uuid.UUID, data: DecisionRequest, service: InterviewServiceDep, admin: AdminUser
+):
+    """The admin's final decision (selected or not_selected). Needs feedback first. Cannot be changed."""
+    return await service.decide(interview_id, admin.id, data.decision)
 
 
 @router.get("/jobs/{job_id}", response_model=InterviewListResponse)

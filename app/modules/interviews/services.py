@@ -11,6 +11,7 @@ from app.modules.interviews.models import Interview
 from app.modules.interviews.repositories import InterviewRepository
 from app.modules.interviews.schemas import (
     ApproveResult,
+    FeedbackRequest,
     InterviewListResponse,
     InterviewResponse,
 )
@@ -107,6 +108,46 @@ class InterviewService:
         job = await self._job(job_id)
         rows = await self.interviews.list_for_job(job.id)
         return InterviewListResponse(job_id=job.id, items=[to_response(i, a) for i, a in rows])
+
+    async def _locked(self, interview_id: uuid.UUID) -> tuple[Interview, Application]:
+        row = await self.interviews.get_for_update(interview_id)
+        if row is None:
+            raise NotFoundError("Interview not found.")
+        return row
+
+    async def add_feedback(
+        self, interview_id: uuid.UUID, user_id: uuid.UUID, data: FeedbackRequest
+    ) -> InterviewResponse:
+        """The interviewer (recruiter or admin) records notes, a 1-5 rating and a recommendation.
+        Only after the interview has started, and until the admin has decided. Saving again replaces it."""
+        interview, application = await self._locked(interview_id)
+        if interview.decision is not None:
+            raise ConflictError("The final decision has been made, so the feedback can no longer change.")
+        now = datetime.now(UTC)
+        if interview.scheduled_at > now:
+            raise ConflictError("The interview has not started yet.")
+        interview.feedback = data.feedback
+        interview.rating = data.rating
+        interview.recommendation = data.recommendation
+        interview.feedback_by = user_id
+        interview.feedback_at = now
+        return to_response(interview, application)
+
+    async def decide(self, interview_id: uuid.UUID, user_id: uuid.UUID, decision: str) -> InterviewResponse:
+        """The admin confirms: selected or not selected. Needs the interviewer's feedback first, and is final.
+        The congratulations / thank-you emails are queued in the next step."""
+        interview, application = await self._locked(interview_id)
+        if interview.decision is not None:
+            raise ConflictError("The final decision for this applicant has already been made.")
+        if interview.feedback_at is None:
+            raise ConflictError("Record the interviewer's feedback before the final decision.")
+        interview.decision = decision
+        interview.decided_by = user_id
+        interview.decided_at = datetime.now(UTC)
+        application.status = (
+            ApplicationStatus.SELECTED if decision == "selected" else ApplicationStatus.NOT_SELECTED
+        )
+        return to_response(interview, application)
 
     async def approve(
         self, job_id: uuid.UUID, application_ids: list[uuid.UUID], not_before: datetime | None
