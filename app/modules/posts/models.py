@@ -14,7 +14,7 @@ class PostStatus(str, enum.Enum):
 
 
 class JobPost(Base, TimeStampMixin):
-    """The LinkedIn post of one job. One row per job; a repost replaces the draft."""
+    """LinkedIn post of a job (one per job)."""
 
     __tablename__ = "job_posts"
 
@@ -26,7 +26,7 @@ class JobPost(Base, TimeStampMixin):
         default=PostStatus.DRAFT,
         server_default=PostStatus.DRAFT.value,
     )
-    # "mock" / "openai" for the draft; "mock" / "linkedin" / "manual" for how it was posted.
+    # who drafted it, and how it was posted
     drafted_by: Mapped[str] = mapped_column(String(20))
     posted_via: Mapped[str | None] = mapped_column(String(20), nullable=True)
     post_url: Mapped[str | None] = mapped_column(String(500), nullable=True)

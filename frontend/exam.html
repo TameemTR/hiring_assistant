@@ -55,7 +55,7 @@
 const $ = (s) => document.querySelector(s);
 const token = new URLSearchParams(location.search).get("token");
 const base = token ? `/api/v1/public/exams/${encodeURIComponent(token)}` : null;
-let deadline = 0;       // measured with performance.now(), so the computer clock does not matter
+let deadline = 0;       // uses performance.now(), not the PC clock
 let ticking = null;
 let finished = false;
 

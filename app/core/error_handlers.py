@@ -30,7 +30,7 @@ async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
 async def validation_error_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
-    # Only field and message: never echo raw input or internal context.
+    # only field + message, never the raw input
     details = [
         {
             "field": ".".join(str(part) for part in err["loc"]),

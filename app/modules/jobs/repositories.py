@@ -61,9 +61,9 @@ class JobRepository:
         await self.session.delete(job)
         await self.session.flush()
 
-    # Sequence, not list[...]: this class has a method named list.
+    # Sequence because `list` is a method name here
     async def lock_published(self) -> Sequence[Job]:
-        """Published jobs, locked so that two runs at the same time never handle the same job."""
+        """Published jobs, rows locked."""
         result = await self.session.execute(
             select(Job).where(Job.status == JobStatus.PUBLISHED).with_for_update(skip_locked=True)
         )

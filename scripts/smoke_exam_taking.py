@@ -1,8 +1,6 @@
-"""Smoke test for the applicant side of the MCQ (personal link, start, submit, grading) and the results list.
+"""Smoke test: taking the MCQ and the results.
 
-Usage: docker compose up -d, then
-    uv run python -m scripts.smoke_exam_taking [base_url]    (default http://localhost:8002)
-No AI is used. Moves times with SQL in the db container (the API cannot) and deletes its job at the end.
+Usage: uv run python -m scripts.smoke_exam_taking [base_url]
 """
 
 import subprocess
@@ -157,7 +155,7 @@ def main() -> None:
         check("start after submit is refused", start("Aisha").status_code, 409)
         check("state after submit", info("Aisha").json()["state"], "submitted")
 
-        # Bilal: everything wrong, plus junk in the answers (ignored, never a crash)
+        # Bilal: all wrong + junk answers (must not crash)
         bilal = start("Bilal").json()
         junk = pick(bilal, "wrong") | {"not-a-question": 1}
         junk[bilal["questions"][0]["id"]] = 99

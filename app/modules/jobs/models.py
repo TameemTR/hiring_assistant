@@ -21,7 +21,7 @@ from app.db.base import Base, TimeStampMixin
 class JobStatus(str, enum.Enum):
     DRAFT = "draft"
     PUBLISHED = "published"
-    # Deadline passed with fewer applications than the minimum: the admin must decide.
+    # too few applications by the deadline
     AWAITING_DECISION = "awaiting_decision"
     SCREENING = "screening"
     CLOSED = "closed"
@@ -68,7 +68,7 @@ class Job(Base, TimeStampMixin):
     published_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    # Set when the admin approves the shortlist: the MCQ opens at this time (one source of truth).
+    # MCQ start, set when the shortlist is approved
     mcq_starts_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

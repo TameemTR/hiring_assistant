@@ -4,7 +4,7 @@ from app.core.exceptions import AppError
 
 
 class LinkedInError(AppError):
-    """Posting to LinkedIn failed. The admin can still copy the text and post by hand."""
+    """Posting to LinkedIn failed."""
 
     status_code = 502
     code = "linkedin_unavailable"

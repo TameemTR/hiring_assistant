@@ -1,4 +1,4 @@
-"""Chunk, embed and store every policy file. Safe to run again: it replaces them.
+"""Split, embed and store every policy file.
 
 Usage: python -m scripts.ingest_knowledge
 """

@@ -13,7 +13,7 @@ router = APIRouter(prefix="/policies", tags=["policies"])
 @router.post("", response_model=PolicyUploadResult, status_code=status.HTTP_201_CREATED)
 async def upload_policy(file: UploadFile, service: PolicyServiceDep, admin: AdminUser):
     """Upload a policy (.md or .txt). The same file name replaces the old one."""
-    # Read one byte past the limit: enough to know it is too big.
+    # read 1 extra byte to catch too-big files
     data = await file.read(MAX_BYTES + 1)
     return await service.upload(file.filename or "", data)
 

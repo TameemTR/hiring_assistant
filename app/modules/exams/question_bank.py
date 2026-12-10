@@ -1,6 +1,6 @@
-"""Reads the recruiter's question PDF. Pure functions: no database, no HTTP, no AI.
+"""Reads the question PDF (no DB, no AI).
 
-Expected format (a topic line applies to the questions below it):
+Format:
 
     Topic: Python
     1. What does len([1, 2, 3]) return?
@@ -89,7 +89,7 @@ def extract_text(data: bytes) -> str:
 
 
 def parse_questions(text: str) -> list[ParsedQuestion]:
-    """Turn the PDF text into questions. Any broken question rejects the whole file with a clear list."""
+    """PDF text to questions. One bad question rejects the whole file."""
     drafts: list[_Draft] = []
     topic = "General"
     current: _Draft | None = None
@@ -110,7 +110,7 @@ def parse_questions(text: str) -> list[ParsedQuestion]:
             current.letters.append(match.group(1).upper())
             current.options.append(match.group(2).strip())
         elif current is not None and current.answer is None:
-            # A wrapped line: it belongs to the last option, or to the question text.
+            # wrapped line, add it to the last option or the question
             if current.options:
                 current.options[-1] += " " + line
             else:

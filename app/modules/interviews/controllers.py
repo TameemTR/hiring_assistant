@@ -25,14 +25,13 @@ public_router = APIRouter(prefix="/public/terms", tags=["public terms"])
 async def approve_for_interview(
     job_id: uuid.UUID, data: ApproveRequest, service: InterviewServiceDep, _admin: AdminUser
 ):
-    """Approve applicants who passed the MCQ. Each gets a free slot in the HR calendar and an email with the date."""
+    """Approve MCQ passers. Each gets a slot and a date email."""
     return await service.approve(job_id, data.application_ids, data.not_before)
 
 
 @router.post("/send-links", response_model=LinkRunResult)
 async def send_interview_links(service: InterviewLinkServiceDep, _admin: AdminUser):
-    """Run now (for demos): interviews starting within 12 hours get their guests invited and the Meet link emailed.
-    Safe to run twice. The background loop does the same on its own."""
+    """Send Meet links now for interviews in the next 12 hours."""
     return LinkRunResult(queued=await service.send_links())
 
 
@@ -40,7 +39,7 @@ async def send_interview_links(service: InterviewLinkServiceDep, _admin: AdminUs
 async def record_feedback(
     interview_id: uuid.UUID, data: FeedbackRequest, service: InterviewServiceDep, user: StaffUser
 ):
-    """Interviewer feedback: notes, rating 1-5 and a recommendation. After the interview starts, before the decision."""
+    """Interviewer feedback: notes, rating 1-5, recommendation."""
     return await service.add_feedback(interview_id, user.id, data)
 
 
@@ -48,7 +47,7 @@ async def record_feedback(
 async def final_decision(
     interview_id: uuid.UUID, data: DecisionRequest, service: InterviewServiceDep, admin: AdminUser
 ):
-    """The admin's final decision (selected or not_selected). Needs feedback first. Cannot be changed."""
+    """Admin's final decision. Needs feedback first, can't be changed."""
     return await service.decide(interview_id, admin.id, data.decision)
 
 

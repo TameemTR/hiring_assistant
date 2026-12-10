@@ -15,7 +15,7 @@ class EmailStatus(str, enum.Enum):
 
 
 class EmailOutbox(Base, TimeStampMixin):
-    """Every email the app wants to send. Pending work lives in the database, so a restart loses nothing."""
+    """Email outbox. Kept in the DB so a restart loses nothing."""
 
     __tablename__ = "email_outbox"
 
@@ -24,7 +24,7 @@ class EmailOutbox(Base, TimeStampMixin):
         ForeignKey("applications.id", ondelete="CASCADE"), nullable=True, index=True
     )
     kind: Mapped[str] = mapped_column(String(40))
-    # unique: queueing the same email twice does nothing, so the work is safe to run twice
+    # unique, so the same email is never queued twice
     dedupe_key: Mapped[str] = mapped_column(String(200), unique=True)
     to_email: Mapped[str] = mapped_column(String(255))
     subject: Mapped[str] = mapped_column(String(200))

@@ -18,7 +18,7 @@ class AuthService:
         email = data.email.lower()
         if await self.users.get_by_email(email):
             raise ConflictError("A user with this email already exists.")
-        # Public registration can never create an admin (admins come from the seed script).
+        # never an admin here, admins come from the seed
         user = User(
             email=email,
             full_name=data.full_name.strip(),
@@ -29,7 +29,7 @@ class AuthService:
 
     async def login(self, email: str, password: str) -> TokenResponse:
         user = await self.users.get_by_email(email.lower())
-        # Same error and same work for a wrong email and a wrong password.
+        # same error for wrong email and wrong password
         hashed = user.hashed_password if user else DUMMY_HASH
         password_ok = verify_password(password, hashed)
         if user is None or not password_ok or not user.is_active:

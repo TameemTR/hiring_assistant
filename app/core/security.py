@@ -10,7 +10,7 @@ from app.core.exceptions import UnauthorizedError
 
 _password_hash = PasswordHash.recommended()
 
-# Used to spend the same time on a login for an unknown email as for a wrong password.
+# so a login with an unknown email takes the same time
 DUMMY_HASH = _password_hash.hash("not-a-real-password")
 
 
@@ -28,7 +28,7 @@ def new_link_token() -> str:
 
 
 def hash_link_token(token: str) -> str:
-    """Only this hash is stored, so a leaked database does not leak working links."""
+    """Only the hash is saved in the DB."""
     return hashlib.sha256(token.encode()).hexdigest()
 
 

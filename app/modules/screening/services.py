@@ -2,11 +2,12 @@ import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from pydantic import ValidationError
+from langchain_core.exceptions import OutputParserException
+from langchain_core.output_parsers import PydanticOutputParser
 
 from app.core.exceptions import ConflictError, InvalidInputError, NotFoundError
-from app.integrations.llm.base import LLMClient, LLMError
-from app.integrations.llm.prompts import CV_SCREENING_SYSTEM_PROMPT
+from app.integrations.llm.base import LLM, LLMError, run_chain
+from app.integrations.llm.prompts import SCREENING_PROMPT
 from app.modules.applications.models import Application, ApplicationStatus
 from app.modules.applications.services import redact_contacts
 from app.modules.auth.models import User
@@ -25,32 +26,32 @@ from app.modules.screening.schemas import (
 
 logger = logging.getLogger("uvicorn.error")
 
-# Each application is one paid AI call: a run handles a limited batch.
+# one paid AI call per CV, so limit each run
 MAX_PER_RUN = 20
 MAX_CV_CHARS = 12_000
-DHAKA = timezone(timedelta(hours=6))  # Bangladesh has no daylight saving, so no tz database is needed
+DHAKA = timezone(timedelta(hours=6))  # no DST in Bangladesh
+
+
+parser = PydanticOutputParser(pydantic_object=ScreeningOutput)
 
 
 def parse_output(text: str) -> ScreeningOutput:
-    """Check the AI answer. Raises ValueError if it is not exactly what we asked for."""
-    cleaned = text.strip()
-    if cleaned.startswith("```"):  # some models wrap JSON in a code fence
-        cleaned = cleaned.strip("`").removeprefix("json").strip()
+    """Raises ValueError if the answer is not the format we asked for."""
     try:
-        return ScreeningOutput.model_validate_json(cleaned)
-    except ValidationError as exc:
+        return parser.parse(text)  # also handles a ```json fence
+    except OutputParserException as exc:
         raise ValueError("The AI answer did not match the required format.") from exc
 
 
 def build_prompt(job: Job, application: Application) -> str:
-    # No name, email or phone: not needed to judge a CV. The CV text cannot close the data block.
+    # no name/email/phone, and the CV can't close the tag
     cv = redact_contacts(application.cv_text or "").replace("</cv_text>", "")[:MAX_CV_CHARS]
     return (
         f"JOB_TITLE: {job.title}\n"
         f"JOB_DESCRIPTION:\n{job.description}\n"
         f"REQUIRED_SKILLS: {', '.join(job.required_skills)}\n\n"
         f"<cv_text>\n{cv}\n</cv_text>\n\n"
-        # OpenAI's json_object mode wants the word JSON in the input itself, not only in the instructions.
+        # json_object mode needs the word JSON in the input too
         "Screen the CV above and answer with the JSON object described in your instructions."
     )
 
@@ -72,7 +73,7 @@ class ScreeningService:
         self,
         screening: ScreeningRepository,
         jobs: JobRepository,
-        llm: LLMClient,
+        llm: LLM,
         notifications: NotificationService,
     ) -> None:
         self.screening = screening
@@ -87,13 +88,12 @@ class ScreeningService:
         return job
 
     async def _screen_one(self, job: Job, application: Application) -> ScreeningOutput:
-        item = {"role": "user", "content": build_prompt(job, application)}
-        for attempt in (1, 2):  # one retry only: every call costs money
-            response = await self.llm.complete(
-                instructions=CV_SCREENING_SYSTEM_PROMPT, input_items=[item], json_mode=True
-            )
+        chain = SCREENING_PROMPT | self.llm.chat.bind(response_format={"type": "json_object"})
+        data = {"cv_block": build_prompt(job, application)}
+        for attempt in (1, 2):  # one retry, every call costs money
+            message = await run_chain(chain, data)
             try:
-                return parse_output(response.text)
+                return parse_output(message.text)
             except ValueError:
                 logger.warning("screening answer rejected (attempt %s)", attempt)
         raise ValueError("The AI did not return a valid result.")
@@ -177,11 +177,7 @@ class ScreeningService:
     async def shortlist(
         self, job_id: uuid.UUID, application_ids: list[uuid.UUID], mcq_starts_at: datetime
     ) -> ShortlistResult:
-        """The admin approves exactly this list. Everyone else screened stays "screened".
-
-        Each chosen applicant gets one congratulations email with the MCQ date. The MCQ link
-        comes in a later email. Approving twice never sends a second email (same dedupe key).
-        """
+        """Shortlist exactly these applications and queue one email each."""
         job = await self._job(job_id)
         if job.status != JobStatus.SCREENING:
             raise ConflictError("The shortlist can only be set while the job is in screening.")

@@ -1,4 +1,4 @@
-"""Finding a free interview time. Pure functions: no database, no network."""
+"""Find a free interview slot (no DB, no network)."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -15,8 +15,7 @@ def find_free_slot(
     *,
     search_days: int = 30,
 ) -> tuple[datetime, datetime] | None:
-    """The first slot of this length at or after `earliest`, inside working hours (10:00-17:00 Bangladesh time,
-    Sunday to Thursday), that overlaps nothing in `busy`. None if there is no such slot in `search_days` days."""
+    """First free slot from `earliest` (Sun-Thu, 10:00-17:00 Dhaka). None if nothing found."""
     length = timedelta(minutes=minutes)
     first_day = earliest.astimezone(DHAKA).replace(hour=0, minute=0, second=0, microsecond=0)
     for offset in range(search_days + 1):

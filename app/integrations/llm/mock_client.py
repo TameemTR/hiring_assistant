@@ -1,61 +1,52 @@
 import json
 import re
+from collections.abc import Sequence
 from typing import Any
 
-from app.integrations.llm.base import LLMResponse, ToolCall, ToolSpec
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.utils.function_calling import convert_to_openai_tool
 
 MOCK_LABEL = "[MOCK MODE - no real AI model was called]"
 
 
-class MockLLMClient:
-    """Offline stand-in for development and tests. Always labelled as mock.
+class MockChatModel(BaseChatModel):
+    """Fake chat model for dev/tests, picks tools by keyword."""
 
-    It picks a tool by simple keywords so the tool loop can be tested without a key.
-    """
+    @property
+    def _llm_type(self) -> str:
+        return "mock"
 
-    provider = "mock"
-    model = "mock-model"
+    def bind_tools(self, tools: Sequence[Any], **kwargs: Any):
+        return self.bind(tools=[convert_to_openai_tool(t) for t in tools], **kwargs)
 
-    async def complete(
-        self,
-        *,
-        instructions: str,
-        input_items: list[dict[str, Any]],
-        tools: list[ToolSpec] | None = None,
-        json_mode: bool = False,
-    ) -> LLMResponse:
-        last = input_items[-1]
-        if json_mode:
-            return self._text(self._screening_json(str(last.get("content", ""))))
-        if last.get("type") == "function_call_output":
-            return self._text(f"{MOCK_LABEL} Tool result: {last['output'][:1500]}")
+    def _generate(self, messages: list[BaseMessage], stop=None, run_manager=None, **kwargs: Any) -> ChatResult:
+        return ChatResult(generations=[ChatGeneration(message=self._answer(messages, kwargs))])
 
-        question = str(last.get("content", ""))
+    def _answer(self, messages: list[BaseMessage], kwargs: dict[str, Any]) -> AIMessage:
+        last = messages[-1]
+        if isinstance(last, ToolMessage):
+            return AIMessage(content=f"{MOCK_LABEL} Tool result: {last.text[:1500]}")
+        question = last.text
+        if kwargs.get("response_format"):
+            return AIMessage(content=self._screening_json(question))
         if question.startswith("<job>"):
-            return self._text(self._job_post(question))
+            return AIMessage(content=self._job_post(question))
+
+        tool_names = {t["function"]["name"] for t in kwargs.get("tools", [])}
         name = self._pick_tool(question.lower())
-        if tools and name:
-            call_id = "mock-call-1"
-            arguments = {"query": question[:300]} if name == "search_policies" else {}
-            return LLMResponse(
-                text="",
-                tool_calls=[ToolCall(call_id=call_id, name=name, arguments=arguments)],
-                output_items=[
-                    {
-                        "type": "function_call",
-                        "call_id": call_id,
-                        "name": name,
-                        "arguments": json.dumps(arguments),
-                    }
-                ],
+        if name in tool_names:
+            args = {"query": question[:300]} if name == "search_policies" else {}
+            return AIMessage(
+                content="",
+                tool_calls=[{"name": name, "args": args, "id": "mock-call-1", "type": "tool_call"}],
             )
-        return self._text(
-            f"{MOCK_LABEL} I am the Hiring Assistant. You asked: {question[:200]}"
-        )
+        return AIMessage(content=f"{MOCK_LABEL} I am the Hiring Assistant. You asked: {question[:200]}")
 
     @staticmethod
     def _screening_json(prompt: str) -> str:
-        """Score by how many required skills the CV text mentions. Not real AI."""
+        # score = how many required skills appear in the CV
         found = re.search(r"REQUIRED_SKILLS:(.*)", prompt)
         skills = [s.strip() for s in (found.group(1) if found else "").split(",") if s.strip()]
         cv = prompt.split("<cv_text>")[-1].lower()
@@ -73,7 +64,6 @@ class MockLLMClient:
 
     @staticmethod
     def _job_post(prompt: str) -> str:
-        """A fixed-template LinkedIn post built from the job fields. Not real AI."""
         def field(name: str) -> str:
             found = re.search(rf"^{name}: (.*)$", prompt, re.MULTILINE)
             return found.group(1).strip() if found else ""
@@ -94,9 +84,3 @@ class MockLLMClient:
         if "applicant" in question or "candidate" in question:
             return "search_applications"
         return None
-
-    @staticmethod
-    def _text(text: str) -> LLMResponse:
-        return LLMResponse(
-            text=text, output_items=[{"role": "assistant", "content": text}]
-        )

@@ -6,11 +6,7 @@ from app.integrations.calendar.slots import DHAKA
 
 
 class MockCalendarClient:
-    """Development stand-in: no real calendar is read or written. Always labelled as mock.
-
-    It pretends HR has a lunch break every day (13:00-14:00 Bangladesh time) so the free-slot search has
-    something to avoid, and it makes up a Meet link that does not work.
-    """
+    """Fake calendar for dev. Has a daily 13:00-14:00 lunch break, Meet links are fake."""
 
     provider = "mock"
 

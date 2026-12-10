@@ -17,7 +17,7 @@ router = APIRouter(prefix="/screening", tags=["screening"])
 
 @router.post("/jobs/{job_id}/run", response_model=ScreeningRunResult)
 async def run_screening(job_id: uuid.UUID, service: ScreeningServiceDep, _admin: AdminUser):
-    """Score the applications of a job in screening (up to 20 per run). Each uses one AI call."""
+    """AI-score the applications (max 20 per run)."""
     return await service.run(job_id)
 
 
@@ -42,5 +42,5 @@ async def override_score(
 async def approve_shortlist(
     job_id: uuid.UUID, data: ShortlistRequest, service: ScreeningServiceDep, _admin: AdminUser
 ):
-    """Approve the shortlist: exactly these applications. Each new one gets a congratulations email with the MCQ date."""
+    """Approve the shortlist, each gets an email with the MCQ date."""
     return await service.shortlist(job_id, data.application_ids, data.mcq_starts_at)

@@ -3,8 +3,8 @@ from typing import Annotated
 from fastapi import Depends
 
 from app.db.session import SessionDep
-from app.integrations.llm.base import LLMClient
-from app.integrations.llm.factory import get_llm_client
+from app.integrations.llm.base import LLM
+from app.integrations.llm.factory import get_llm
 from app.modules.jobs.dependencies import get_job_repository
 from app.modules.jobs.repositories import JobRepository
 from app.modules.notifications.dependencies import get_notification_service
@@ -20,7 +20,7 @@ def get_screening_repository(session: SessionDep) -> ScreeningRepository:
 def get_screening_service(
     screening: Annotated[ScreeningRepository, Depends(get_screening_repository)],
     jobs: Annotated[JobRepository, Depends(get_job_repository)],
-    llm: Annotated[LLMClient, Depends(get_llm_client)],
+    llm: Annotated[LLM, Depends(get_llm)],
     notifications: Annotated[NotificationService, Depends(get_notification_service)],
 ) -> ScreeningService:
     return ScreeningService(screening, jobs, llm, notifications)

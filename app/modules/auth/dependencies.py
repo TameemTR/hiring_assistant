@@ -13,7 +13,7 @@ from app.modules.auth.repositories import UserRepository
 from app.modules.auth.services import AuthService
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
-# Same scheme, but a missing token is allowed (used by sign-up).
+# token optional (for sign-up)
 optional_oauth2_scheme = OAuth2PasswordBearer(
     tokenUrl="/api/v1/auth/login", auto_error=False
 )
@@ -66,7 +66,7 @@ async def require_registration_access(
     token: Annotated[str | None, Depends(optional_oauth2_scheme)],
     users: Annotated[UserRepository, Depends(get_user_repository)],
 ) -> None:
-    """Anyone may sign up only if the setting says so. Otherwise only an admin."""
+    """Open sign-up only if the setting allows it, else admin only."""
     if get_settings().ALLOW_PUBLIC_REGISTRATION:
         return
     if not token:

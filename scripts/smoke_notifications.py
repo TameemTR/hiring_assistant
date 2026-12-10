@@ -1,9 +1,6 @@
-"""Smoke test for the email outbox (MOCK sender: nothing leaves the computer).
+"""Smoke test: email outbox (mock sender).
 
-Usage: docker compose up -d --build, then
-    uv run python -m scripts.smoke_notifications [base_url]    (default http://localhost:8002)
-Needs the db container from docker compose (there is no endpoint that queues an email yet, so
-the test inserts outbox rows with psql). It removes its own rows and job at the end.
+Usage: uv run python -m scripts.smoke_notifications [base_url]
 """
 
 import subprocess
@@ -68,10 +65,10 @@ def main() -> None:
         check("retry needs admin", client.post(f"/notifications/{uuid.uuid4()}/retry", headers=recruiter).status_code, 403)
         check("recruiter can list", client.get("/notifications", headers=recruiter).status_code, 200)
 
-        # The background loop may send rows by itself, so create the failing one first and look it up by key.
+        # the loop may send rows too, so find the failing one by key
         queue("ok", f"nadia-{tag}@example.com")
         queue("bad", f"rahim-{tag}@fail.example.com")
-        # Same key twice is refused by the database (the service uses ON CONFLICT DO NOTHING on this key).
+        # same key twice is refused by the DB
         try:
             queue("dup", f"nadia-{tag}@example.com", key=f"smoke-{tag}-ok")
             check("duplicate dedupe_key refused", "accepted", "refused")

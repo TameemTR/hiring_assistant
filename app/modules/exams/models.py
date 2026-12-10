@@ -26,7 +26,7 @@ class ExamStatus(str, enum.Enum):
 
 
 class Exam(Base, TimeStampMixin):
-    """The MCQ test of one job. The admin sets the pattern; the questions come from the admin's PDF."""
+    """MCQ exam of one job."""
 
     __tablename__ = "exams"
     __table_args__ = (
@@ -52,7 +52,7 @@ class Exam(Base, TimeStampMixin):
     total_questions: Mapped[int] = mapped_column(Integer)
     marks_per_question: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     duration_minutes: Mapped[int] = mapped_column(Integer)
-    # How long after the MCQ start time the personal link still lets an applicant begin.
+    # minutes after the start an applicant can still begin
     window_minutes: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
     shuffle: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     # {"Python": 5, "SQL": 3}; None = any topic
@@ -62,7 +62,7 @@ class Exam(Base, TimeStampMixin):
 
 
 class ExamQuestion(Base):
-    """One question from the admin's PDF. The AI only marks some of them as selected."""
+    """One question from the admin's PDF."""
 
     __tablename__ = "exam_questions"
     __table_args__ = (UniqueConstraint("exam_id", "position", name="uq_exam_question_position"),)
@@ -80,7 +80,7 @@ class ExamQuestion(Base):
 
 
 class ExamAttempt(Base, TimeStampMixin):
-    """One applicant's single attempt. The link token is stored only as a hash."""
+    """One attempt per applicant. Token stored as a hash."""
 
     __tablename__ = "exam_attempts"
 

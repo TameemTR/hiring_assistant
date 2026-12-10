@@ -45,7 +45,7 @@ class ApplicationRepository:
     async def count_by_job_and_status(
         self, *, job_title: str | None
     ) -> list[tuple[Job, ApplicationStatus | None, int]]:
-        # Outer join: a job with no applications must still appear, with 0.
+        # outer join so jobs with 0 applications show up
         query = (
             select(Job, Application.status, func.count(Application.id))
             .outerjoin(Application, Application.job_id == Job.id)
@@ -108,7 +108,7 @@ class ApplicationRepository:
         return list(result.scalars().all()), total or 0
 
     async def get_with_cv(self, application_id: uuid.UUID) -> Application | None:
-        # undefer: this is the one place that really needs the PDF bytes.
+        # only place that needs the PDF bytes
         result = await self.session.execute(
             select(Application)
             .options(undefer(Application.cv_pdf))

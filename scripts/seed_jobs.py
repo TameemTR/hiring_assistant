@@ -1,9 +1,4 @@
-"""Load realistic demo jobs and applications. Safe to run more than once.
-
-Run seed_users first (jobs need an admin as creator):
-    uv run python -m scripts.seed_users
-    uv run python -m scripts.seed_jobs
-"""
+"""Load demo jobs and applications. Safe to run twice. Run seed_users first."""
 
 import asyncio
 import json
@@ -20,8 +15,8 @@ from app.modules.jobs.models import Job
 
 DATA_DIR = Path(__file__).parent / "data"
 
-# The first demo data mixed three companies. The system serves one company, so older databases
-# get those jobs moved to the one company. Does nothing on a fresh database.
+# old demo data had 3 companies, move those jobs to the one company
+# (does nothing on a fresh DB)
 DEMO_COMPANY = "Padma Software Ltd"
 LEGACY_COMPANIES = ("Meghna Digital", "Surma Tech Agency")
 

@@ -62,7 +62,7 @@ app/
   main.py, api.py      application and /api/v1 router
   core/                settings, security, errors
   db/                  async SQLAlchemy base and session
-  integrations/        llm/, embeddings/, email/, calendar/, linkedin/ (each with a labelled mock mode)
+  integrations/        llm/ and embeddings/ (LangChain), email/, calendar/, linkedin/ (each with a labelled mock mode)
   mcp_server/          MCP tools, resource, prompt
   modules/<feature>/   controllers, services, repositories, schemas, models, dependencies
 alembic/               database migrations
@@ -115,7 +115,7 @@ Click **Authorize** and use `SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` from yo
 
 ### Chat mode
 
-`LLM_PROVIDER=mock` (default) gives clearly labelled mock replies with no key. For real answers set `LLM_PROVIDER=openai` and `LLM_API_KEY`, then run `docker compose up -d` again.
+All AI calls go through LangChain (`langchain-openai` chat model, tools, prompts, output parser, text splitters, embeddings) inside `app/integrations/`. `LLM_PROVIDER=mock` (default) gives clearly labelled mock replies with no key. For real answers set `LLM_PROVIDER=openai` and `LLM_API_KEY`, then run `docker compose up -d` again.
 
 ## Run without Docker for the backend
 

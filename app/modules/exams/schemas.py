@@ -7,7 +7,7 @@ from app.modules.exams.models import ExamStatus
 
 
 class ExamSettings(BaseModel):
-    """The pattern the admin chooses. The form fields are already range-checked by FastAPI."""
+    """Exam pattern set by the admin."""
 
     total_questions: int
     marks_per_question: int
@@ -43,7 +43,7 @@ class ExamPreview(BaseModel):
     created_at: datetime
 
 
-# ---- applicant side (public link, no login). Nothing here ever carries a correct answer.
+# ---- applicant side (no correct answers here)
 
 class PublicExamInfo(BaseModel):
     job_title: str
@@ -71,7 +71,7 @@ class StartedExam(BaseModel):
 
 
 class SubmitRequest(BaseModel):
-    # question id -> the position (0, 1, 2 ...) of the option as it was shown to the applicant
+    # question id -> shown option position
     answers: dict[str, int] = Field(default_factory=dict, max_length=50)
 
 

@@ -1,9 +1,6 @@
-"""Smoke test for deadline handling and CV screening. Uses the MOCK AI only (no cost).
+"""Smoke test: deadlines and CV screening (mock AI only).
 
-Usage: docker compose up -d, then
-    uv run python -m scripts.smoke_screening [base_url]    (default http://localhost:8002)
-Needs LLM_PROVIDER=mock in .env, and the db container from docker compose (it moves a job's
-publish date into the past, which the API cannot do). Creates two jobs and deletes them at the end.
+Usage: uv run python -m scripts.smoke_screening [base_url]   (LLM_PROVIDER=mock in .env)
 """
 
 import subprocess
@@ -196,7 +193,7 @@ def main() -> None:
         check("extend needs admin", client.post(f"/jobs/{few}/extend", headers=recruiter, json={"extra_days": 3}).status_code, 403)
         check("applying works again", apply(few, "Another", "two@example.com", cvs["strong"][2]), 201)
 
-        # An extension before the deadline adds days to the deadline that is still ahead.
+        # extending before the deadline adds days
         early = client.post(f"/jobs/{few}/extend", headers=admin, json={"extra_days": 3})
         check("extend before the deadline adds days", (early.status_code, early.json()["deadline_days"]), (200, 10))
         codes = [client.post(f"/jobs/{few}/extend", headers=admin, json={"extra_days": 60}).status_code for _ in range(3)]

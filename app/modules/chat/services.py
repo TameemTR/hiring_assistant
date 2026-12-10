@@ -1,12 +1,14 @@
 import json
 import logging
 
-from app.integrations.llm.base import LLMClient
-from app.integrations.llm.prompts import HIRING_ASSISTANT_SYSTEM_PROMPT
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
+
+from app.integrations.llm.base import LLM, run_chain
+from app.integrations.llm.prompts import CHAT_PROMPT
 from app.modules.applications.services import ApplicationService
 from app.modules.auth.models import User
 from app.modules.chat.schemas import ChatRequest, ChatResponse
-from app.modules.chat.tools import TOOLS, execute_tool
+from app.modules.chat.tools import build_tools, execute_tool
 from app.modules.knowledge.services import KnowledgeService
 
 MAX_TOOL_ROUNDS = 4
@@ -17,7 +19,7 @@ logger = logging.getLogger("uvicorn.error")
 class ChatService:
     def __init__(
         self,
-        llm: LLMClient,
+        llm: LLM,
         applications: ApplicationService,
         knowledge: KnowledgeService,
     ) -> None:
@@ -26,37 +28,29 @@ class ChatService:
         self.knowledge = knowledge
 
     async def chat(self, data: ChatRequest, user: User) -> ChatResponse:
-        input_items = [{"role": m.role, "content": m.content} for m in data.history]
-        input_items.append({"role": "user", "content": data.message})
+        tools = {t.name: t for t in build_tools(self.applications, self.knowledge)}
+        model = self.llm.chat.bind_tools(list(tools.values()))
+
+        history: list[BaseMessage] = [
+            HumanMessage(m.content) if m.role == "user" else AIMessage(m.content)
+            for m in data.history
+        ]
+        messages = CHAT_PROMPT.format_messages(history=history, message=data.message)
         used_tools: list[str] = []
 
-        # Ask the model. If it wants a tool, run it, send the result back, ask again.
+        # ask the model; if it wants tools, run them and ask again
         for _ in range(MAX_TOOL_ROUNDS):
-            result = await self.llm.complete(
-                instructions=HIRING_ASSISTANT_SYSTEM_PROMPT,
-                input_items=input_items,
-                tools=TOOLS,
-            )
-            if not result.tool_calls:
-                return self._response(result.text, used_tools)
+            reply = await run_chain(model, messages)
+            if not reply.tool_calls:
+                return self._response(reply.text, used_tools)
 
-            input_items.extend(result.output_items)
-            for call in result.tool_calls:
-                logger.info("model asked for tool %s", call.name)
-                used_tools.append(call.name)
-                output = await execute_tool(
-                    self.applications,
-                    self.knowledge,
-                    user,
-                    call.name,
-                    call.arguments,
-                )
-                input_items.append(
-                    {
-                        "type": "function_call_output",
-                        "call_id": call.call_id,
-                        "output": json.dumps(output, ensure_ascii=False),
-                    }
+            messages.append(reply)
+            for call in reply.tool_calls:
+                logger.info("model asked for tool %s", call["name"])
+                used_tools.append(call["name"])
+                output = await execute_tool(tools, user, call["name"], call["args"])
+                messages.append(
+                    ToolMessage(json.dumps(output, ensure_ascii=False), tool_call_id=call["id"])
                 )
 
         return self._response(

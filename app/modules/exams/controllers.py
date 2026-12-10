@@ -19,7 +19,7 @@ from app.modules.exams.services import parse_topic_split
 
 # Admin only: the preview shows the correct answers.
 router = APIRouter(prefix="/exams", tags=["exams"])
-# No login: the applicant's personal link (token) is the only key.
+# no login, the token in the link is the key
 public_router = APIRouter(prefix="/public/exams", tags=["public exam"])
 
 
@@ -36,7 +36,7 @@ async def create_exam(
     shuffle: Annotated[bool, Form()] = True,
     topic_split: Annotated[str | None, Form(description='JSON, for example {"Python": 5, "SQL": 3}')] = None,
 ):
-    """Upload the question PDF and set the pattern. The questions are picked by code, as a draft."""
+    """Upload the question PDF and pattern. Saved as a draft."""
     data = await question_pdf.read(MAX_BANK_BYTES + 1)  # one byte past the limit is enough to refuse it
     settings = ExamSettings(
         total_questions=total_questions,
@@ -51,10 +51,7 @@ async def create_exam(
 
 @router.post("/send-links")
 async def send_links(service: ExamLinkServiceDep, _admin: AdminUser) -> dict[str, int]:
-    """Make the personal links due now (1 hour before the MCQ) and queue their emails. Safe to call twice.
-
-    The background loop does this by itself; this button is for demos.
-    """
+    """Queue the exam link emails now (normally the background loop does it)."""
     return {"queued": await service.queue_links()}
 
 

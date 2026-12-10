@@ -44,7 +44,7 @@ class ExamRepository:
     # ---- personal links
 
     async def exams_needing_links(self, now: datetime) -> Sequence[tuple[Exam, Job]]:
-        """Approved exams whose link time has come and whose start window has not closed."""
+        """Approved exams whose link time has come."""
         window_end = Job.mcq_starts_at + func.make_interval(0, 0, 0, 0, 0, Exam.window_minutes)
         result = await self.session.execute(
             select(Exam, Job)
@@ -81,7 +81,7 @@ class ExamRepository:
         token_hash: str,
         expires_at: datetime,
     ) -> bool:
-        """One attempt per applicant: a second insert does nothing. True if a new row was created."""
+        """Insert once per applicant. True if a row was created."""
         stmt = (
             pg_insert(ExamAttempt)
             .values(

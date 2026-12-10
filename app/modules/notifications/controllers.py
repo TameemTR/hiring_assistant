@@ -26,7 +26,7 @@ async def list_emails(
 
 @router.post("/send-pending", response_model=SendSummary)
 async def send_pending(service: NotificationServiceDep, _admin: AdminUser):
-    """Send waiting emails now (up to 50). Safe to run twice: a sent email is never sent again."""
+    """Send pending emails now (up to 50)."""
     return await service.send_pending()
 
 

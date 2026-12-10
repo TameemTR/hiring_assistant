@@ -1,4 +1,4 @@
-"""Create the demo admin and recruiter from .env. Safe to run more than once."""
+"""Create the demo admin and recruiter from .env."""
 
 import asyncio
 
@@ -43,7 +43,7 @@ async def main() -> None:
                 )
                 created += 1
             elif exists.full_name != full_name:
-                # Only the display name is kept in sync. Passwords are never changed here.
+                # sync the name only, never the password
                 exists.full_name = full_name
         await session.commit()
 

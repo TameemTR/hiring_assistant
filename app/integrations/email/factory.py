@@ -6,5 +6,5 @@ from app.integrations.email.mock_sender import MockEmailSender
 
 @lru_cache
 def get_email_sender() -> EmailSender:
-    # Real Gmail API sending comes later; "mock" is the only provider for now.
+    # only mock for now (Gmail later)
     return MockEmailSender()

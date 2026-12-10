@@ -1,3 +1,6 @@
+from langchain_core.messages import SystemMessage
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+
 HIRING_ASSISTANT_SYSTEM_PROMPT = """You are "Hiring Assistant", an AI assistant for HR staff (admins and \
 recruiters) at small software companies in Bangladesh. You help with job posts, applications, the \
 hiring pipeline and the company's hiring policy.
@@ -49,3 +52,21 @@ Write in clear, friendly, professional English, at most 1200 characters: a short
 does, the key required skills, location, the closing date, and a call to apply with the exact APPLY_LINK \
 given below the job. Do not ask for age, gender, religion, photo or marital status. At most 5 \
 hashtags at the end. Reply with the post text only."""
+
+
+# SystemMessage, not a template string: the prompts contain { }
+CHAT_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        SystemMessage(HIRING_ASSISTANT_SYSTEM_PROMPT),
+        MessagesPlaceholder("history"),
+        ("human", "{message}"),
+    ]
+)
+
+SCREENING_PROMPT = ChatPromptTemplate.from_messages(
+    [SystemMessage(CV_SCREENING_SYSTEM_PROMPT), ("human", "{cv_block}")]
+)
+
+LINKEDIN_POST_PROMPT = ChatPromptTemplate.from_messages(
+    [SystemMessage(LINKEDIN_POST_SYSTEM_PROMPT), ("human", "{job_block}")]
+)

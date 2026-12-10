@@ -123,7 +123,7 @@ let user = null;
 let chatHistory = [];
 let editingId = null;
 
-// Build elements with textContent only, so data from the server is never run as HTML.
+// textContent only, server data is never run as HTML
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
@@ -166,8 +166,7 @@ async function run(button, action) {
   finally { if (button) button.disabled = false; }
 }
 
-// A button that shows a panel when clicked and hides it when clicked again.
-// The button looks active whenever its panel has content, even if another button opened it.
+// toggle a panel on click; button stays highlighted while the panel has content
 function panelButton(label, box, load) {
   const button = el("button", { textContent: label });
   new MutationObserver(() => button.classList.toggle("active", box.hasChildNodes())).observe(box, { childList: true });
@@ -349,7 +348,7 @@ async function showScreening(job, box) {
 }
 
 
-// ---- MCQ: admin sets it up from a question PDF, staff read the results.
+// ---- MCQ
 async function showExam(job, box) {
   const admin = user.role === "admin";
   let exam = null;
@@ -435,7 +434,7 @@ async function examResults(job, box, admin) {
   return card;
 }
 
-// ---- LinkedIn post: the AI drafts it with the form link, the admin edits it, then posts (mock) or marks it posted.
+// ---- LinkedIn post
 async function showPost(job, box) {
   const admin = user.role === "admin";
   let post = null;
@@ -493,7 +492,7 @@ async function showPost(job, box) {
   box.replaceChildren(card);
 }
 
-// ---- Interviews: the admin approves who passed the MCQ, staff add feedback, the admin decides.
+// ---- Interviews
 const dhaka = (value) => new Date(value).toLocaleString([], { timeZone: "Asia/Dhaka", dateStyle: "medium", timeStyle: "short" });
 
 async function showInterviews(job, box) {
@@ -598,7 +597,7 @@ function feedbackForm(job, box, i) {
     }) })));
 }
 
-// The CV needs the login token, so fetch it and open the PDF from memory.
+// CV needs the token, so fetch it and open the blob
 async function openCv(application) {
   const res = await fetch(`${API}/applications/${application.id}/cv`, { headers: { Authorization: "Bearer " + token } });
   if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message || `Could not load the CV (${res.status})`);

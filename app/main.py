@@ -33,6 +33,6 @@ register_exception_handlers(app)
 app.include_router(api_router)
 app.router.routes.append(Route("/mcp", endpoint=mcp_http_app))
 
-# Simple web UI served by the same app, so the page and the API share one address.
+# frontend served from the same app
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 app.mount("/ui", StaticFiles(directory=FRONTEND_DIR, html=True), name="ui")

@@ -10,33 +10,33 @@ class Settings(BaseSettings):
     APP_NAME: str = "Hiring Assistant"
     DEBUG: bool = False
 
-    # Database (no default password: the app refuses to start without it)
+    # Database (no default password, app won't start without it)
     DB_HOST: str = "db"
     DB_PORT: int = 5432
     DB_USER: str = "postgres"
     DB_PASSWORD: SecretStr
     DB_NAME: str = "hiring_assistant"
     DB_SCHEMA: str = "hiring_assistant"
-    # Hosting services give one postgresql:// string. If set, it replaces DB_HOST/PORT/USER/NAME.
+    # Render gives one postgresql:// URL; if set it overrides the DB_* values
     DB_CONNECTION_STRING: SecretStr | None = None
 
-    # Auth (no default secret: the app refuses to start without it)
+    # Auth (no default secret either)
     JWT_SECRET_KEY: SecretStr
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
-    # False (safe default): only a logged-in admin can register new users.
+    # False = only an admin can register users
     ALLOW_PUBLIC_REGISTRATION: bool = False
 
-    # Deadline check runs at start and then every this many seconds. 0 = only at start.
+    # seconds between deadline checks, 0 = only at start
     DUE_WORK_INTERVAL_SECONDS: int = 300
-    # Address applicants can reach; used in the personal MCQ link emails.
+    # used to build links in emails
     PUBLIC_BASE_URL: str = "http://localhost:8002"
 
-    # Interviews: the HR person who gets the Meet link, and how long an interview is.
+    # Interviews
     HR_EMAIL: str = "recruiter@padmasoft.example.com"
     INTERVIEW_MINUTES: int = 30
 
-    # LLM. "mock" needs no key (development/tests); "openai" needs LLM_API_KEY.
+    # LLM: "mock" needs no key, "openai" needs LLM_API_KEY
     LLM_PROVIDER: Literal["mock", "openai"] = "mock"
     LLM_API_KEY: SecretStr | None = None
     LLM_MODEL: str = "gpt-6-luna"
@@ -44,13 +44,13 @@ class Settings(BaseSettings):
     LLM_MAX_OUTPUT_TOKENS: int = 1000  # cost cap per call
     LLM_REASONING_EFFORT: Literal["none", "low", "medium", "high"] = "low"
 
-    # RAG. "tei" is the local embedding service in docker compose (free).
+    # RAG: "tei" = local embedding container (free)
     EMBEDDINGS_PROVIDER: Literal["tei", "openai"] = "tei"
     EMBEDDINGS_URL: str = "http://localhost:8090"
     EMBEDDINGS_MODEL: str = "BAAI/bge-small-en-v1.5"
     OPENAI_EMBEDDINGS_MODEL: str = "text-embedding-3-small"
     RAG_TOP_K: int = 3
-    # Matches below this are "nothing found". Empty = default for the provider.
+    # below this score = "nothing found", empty = provider default
     RAG_MIN_SIMILARITY: float | None = None
 
     # Only used by scripts/seed_users.py

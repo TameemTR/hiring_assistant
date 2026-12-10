@@ -5,7 +5,7 @@ logger = logging.getLogger("uvicorn.error")
 
 
 class MockLinkedInPoster:
-    """Development stand-in: nothing is posted to LinkedIn. Always labelled as mock."""
+    """Fake poster for dev, nothing goes to LinkedIn."""
 
     provider = "mock"
 

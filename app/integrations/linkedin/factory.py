@@ -6,5 +6,5 @@ from app.integrations.linkedin.mock_poster import MockLinkedInPoster
 
 @lru_cache
 def get_linkedin_poster() -> LinkedInPoster:
-    # Real "Share on LinkedIn" (w_member_social) comes later; "mock" is the only provider for now.
+    # only mock for now
     return MockLinkedInPoster()

@@ -1,7 +1,4 @@
-"""Run the MCP server over stdio:  uv run python -m app.mcp_server
-
-stdio is a local process started by the person who already has the .env file, so no token.
-"""
+"""MCP over stdio: uv run python -m app.mcp_server (local, no token)"""
 
 from app.db.session import engine
 from app.mcp_server.server import mcp

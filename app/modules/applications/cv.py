@@ -1,4 +1,4 @@
-"""Checks an uploaded CV and pulls the text out of it. Pure functions: no database, no HTTP."""
+"""Check an uploaded CV and extract its text."""
 
 import io
 import logging
@@ -28,13 +28,13 @@ def validate_pdf_bytes(filename: str | None, data: bytes) -> None:
         raise InvalidInputError("The CV must be a PDF file.")
     if len(data) > MAX_CV_BYTES:
         raise InvalidInputError("The CV is larger than 2 MB.")
-    # The first bytes of a real PDF. A renamed text or image file fails here.
+    # PDF magic bytes
     if not data.startswith(b"%PDF-"):
         raise InvalidInputError("The CV must be a real PDF file.")
 
 
 def extract_cv_text(data: bytes) -> str:
-    """Return the text of the first pages. This is CPU work, so call it in a thread."""
+    """Text of the first pages. CPU heavy, run it in a thread."""
     try:
         reader = PdfReader(io.BytesIO(data))
         if reader.is_encrypted:

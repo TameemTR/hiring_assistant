@@ -4,15 +4,12 @@ from app.integrations.email.base import EmailError
 
 logger = logging.getLogger("uvicorn.error")
 
-# Addresses at this domain "fail" in mock mode, so retry can be tested.
+# emails to this domain fail on purpose, to test retry
 FAIL_DOMAIN = "@fail.example.com"
 
 
 class MockEmailSender:
-    """Development stand-in: no email leaves the computer. Always labelled as mock.
-
-    The body (it can hold a personal exam link) is never logged.
-    """
+    """Fake sender for dev. Nothing is sent and the body is never logged."""
 
     provider = "mock"
 

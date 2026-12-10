@@ -1,4 +1,4 @@
-"""Background deadline check. The work itself lives in JobService.process_deadlines."""
+"""Background jobs: deadlines, links, emails."""
 
 import asyncio
 import logging
@@ -30,7 +30,7 @@ async def run_due_work_once() -> None:
     for item in handled:
         logger.info("deadline passed: %s -> %s (%s applications)", item.title, item.new_status.value, item.applications)
 
-    # Personal MCQ links (1 hour before the start): the attempt and its email are made together.
+    # MCQ links, 1 h before start
     async with SessionLocal() as session:
         try:
             notifications = NotificationService(NotificationRepository(session), get_email_sender())
@@ -42,7 +42,7 @@ async def run_due_work_once() -> None:
     if links:
         logger.info("exam links queued: %s", links)
 
-    # Meet links (12 hours before an interview, or at once if it is closer): guests invited, emails queued.
+    # Meet links, 12 h before the interview
     async with SessionLocal() as session:
         try:
             notifications = NotificationService(NotificationRepository(session), get_email_sender())
@@ -56,7 +56,7 @@ async def run_due_work_once() -> None:
     if sent:
         logger.info("interview links queued: %s", sent)
 
-    # Queued emails are sent in the same run (rows are locked, so a second run never sends one twice).
+    # send queued emails
     async with SessionLocal() as session:
         try:
             summary = await NotificationService(NotificationRepository(session), get_email_sender()).send_pending()
@@ -69,7 +69,7 @@ async def run_due_work_once() -> None:
 
 
 async def due_work_loop() -> None:
-    """Runs once at start, then on an interval. A failure must never stop the app."""
+    """Runs at start, then every few minutes."""
     interval = get_settings().DUE_WORK_INTERVAL_SECONDS
     while True:
         try:

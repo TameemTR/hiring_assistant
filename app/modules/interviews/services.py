@@ -29,7 +29,7 @@ from app.modules.jobs.models import Job
 from app.modules.jobs.repositories import JobRepository
 from app.modules.notifications.services import NotificationService
 
-DEFAULT_LEAD = timedelta(hours=24)  # the first interview is at least this far away unless the admin says otherwise
+DEFAULT_LEAD = timedelta(hours=24)  # default minimum gap before the first interview
 SEARCH_WINDOW = timedelta(days=31)
 LINK_LEAD = timedelta(hours=12)  # the Meet link goes out this long before the interview
 
@@ -139,8 +139,7 @@ class InterviewService:
     async def add_feedback(
         self, interview_id: uuid.UUID, user_id: uuid.UUID, data: FeedbackRequest
     ) -> InterviewResponse:
-        """The interviewer (recruiter or admin) records notes, a 1-5 rating and a recommendation.
-        Only after the interview has started, and until the admin has decided. Saving again replaces it."""
+        """Save feedback (after the start, before the decision). Saving again replaces it."""
         interview, application = await self._locked(interview_id)
         if interview.decision is not None:
             raise ConflictError("The final decision has been made, so the feedback can no longer change.")
@@ -155,9 +154,7 @@ class InterviewService:
         return to_response(interview, application)
 
     async def decide(self, interview_id: uuid.UUID, user_id: uuid.UUID, decision: str) -> InterviewResponse:
-        """The admin confirms: selected or not selected. Needs the interviewer's feedback first, and is final.
-        In the same transaction: selected gets a congratulations email with a personal terms link (7 days),
-        not selected gets a thank-you email."""
+        """Final decision. Selected gets a terms link email, others a thank-you email."""
         interview, application = await self._locked(interview_id)
         if interview.decision is not None:
             raise ConflictError("The final decision for this applicant has already been made.")
@@ -202,8 +199,7 @@ class InterviewService:
     async def approve(
         self, job_id: uuid.UUID, application_ids: list[uuid.UUID], not_before: datetime | None
     ) -> ApproveResult:
-        """The admin approves applicants who passed the MCQ. Each gets a free slot, a calendar event
-        (no guests yet) and one email with the date. Approving the same person twice does nothing."""
+        """Give each approved applicant a slot, an event and a date email. Safe to repeat."""
         job = await self._job(job_id)
         passed = {a.id: a for a in await self.interviews.passed_applications(job.id)}
         chosen = list(dict.fromkeys(application_ids))
@@ -215,7 +211,7 @@ class InterviewService:
         earliest = max(not_before or now + DEFAULT_LEAD, now)
         minutes = get_settings().INTERVIEW_MINUTES
         scheduled = queued = 0
-        # Best MCQ score first, so the best applicants get the earliest slots.
+        # best score gets the earliest slot
         for application in [passed[i] for i in passed if i in chosen and i not in already]:
             busy = await self.calendar.busy_slots(earliest, earliest + SEARCH_WINDOW)
             busy += await self.interviews.busy_slots(earliest)
@@ -262,8 +258,7 @@ class InterviewService:
 
 
 class InterviewLinkService:
-    """12 hours before an interview: invite the guests to the calendar event (which is when the Meet link
-    becomes visible to them) and email the link to the applicant and to HR."""
+    """12 h before: invite guests and email the Meet link."""
 
     def __init__(
         self, interviews: InterviewRepository, calendar: CalendarClient, notifications: NotificationService
@@ -273,9 +268,7 @@ class InterviewLinkService:
         self.notifications = notifications
 
     async def send_links(self, now: datetime | None = None) -> int:
-        """Safe to run twice: an interview whose link_sent_at is set is never picked again, rows are locked,
-        and both emails have dedupe keys. An interview less than 12 hours away is handled at once.
-        If the calendar fails, the interview is left alone and the next run tries again."""
+        """Safe to run twice. If the calendar fails, the next run retries."""
         now = now or datetime.now(UTC)
         hr_email = get_settings().HR_EMAIL
         done = 0
@@ -314,7 +307,7 @@ TERMS_MESSAGES = {
 
 
 class TermsService:
-    """The public terms and conditions form. The personal link is the key; no login."""
+    """Public terms form, the link is the key."""
 
     def __init__(self, interviews: InterviewRepository) -> None:
         self.interviews = interviews
@@ -322,7 +315,7 @@ class TermsService:
     async def _context(self, token: str, *, lock: bool = False):
         row = await self.interviews.terms_context(hash_link_token(token), lock=lock) if len(token) <= 200 else None
         if row is None:
-            # The same answer for a wrong token and an old one: nothing to learn by guessing.
+            # same 404 for wrong and old tokens
             raise NotFoundError("This link is not valid.")
         return row
 
@@ -341,7 +334,7 @@ class TermsService:
         )
 
     async def accept(self, token: str, data: AcceptTermsRequest, now: datetime | None = None) -> AcceptReceipt:
-        """One acceptance only; the answer is saved with the time and the typed name."""
+        """Accept once, saves the name and time."""
         now = now or datetime.now(UTC)
         terms, _application, _job = await self._context(token, lock=True)
         state = terms_state(terms, now)

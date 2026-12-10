@@ -2,7 +2,7 @@ from typing import Protocol
 
 
 class EmailError(Exception):
-    """Sending one email failed. The message is stored on the outbox row (never shown with secrets)."""
+    """Sending an email failed."""
 
 
 class EmailSender(Protocol):

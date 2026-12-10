@@ -28,7 +28,7 @@ class NotificationService:
         subject: str,
         body: str,
     ) -> bool:
-        """Put an email in the outbox. Queueing the same dedupe_key again does nothing."""
+        """Add an email to the outbox (once per dedupe_key)."""
         return await self.repository.add_if_new(
             application_id=application_id,
             kind=kind,

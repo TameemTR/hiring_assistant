@@ -42,7 +42,7 @@ class EvaluationData(BaseModel):
 
 
 class PublicJobResponse(BaseModel):
-    """What an applicant may see. Nothing about the pipeline or other applicants."""
+    """What an applicant is allowed to see."""
 
     id: uuid.UUID
     title: str

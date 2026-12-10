@@ -1,4 +1,4 @@
-"""MCP server: 2 tools, 1 resource, 1 prompt. Uses the same services as the REST API."""
+"""MCP server: 2 tools, 1 resource, 1 prompt. Same services as the API."""
 
 import uuid
 from typing import Annotated

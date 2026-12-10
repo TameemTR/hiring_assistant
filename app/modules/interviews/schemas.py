@@ -6,10 +6,10 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class ApproveRequest(BaseModel):
-    """Approve these applicants (who passed the MCQ) for an interview. One slot is found for each."""
+    """Applicants to approve for an interview."""
 
     application_ids: list[uuid.UUID] = Field(min_length=1, max_length=50)
-    # Do not schedule earlier than this (must include a time zone). Default: 24 hours from now.
+    # earliest start (with time zone), default 24 h from now
     not_before: datetime | None = None
 
     @field_validator("not_before")
@@ -21,7 +21,7 @@ class ApproveRequest(BaseModel):
 
 
 class FeedbackRequest(BaseModel):
-    """The interviewer's notes. Job-related points only: skills, experience, communication."""
+    """Interviewer's notes (job-related only)."""
 
     feedback: str = Field(min_length=10, max_length=4000)
     rating: int = Field(ge=1, le=5)
@@ -37,7 +37,7 @@ class FeedbackRequest(BaseModel):
 
 
 class DecisionRequest(BaseModel):
-    """The admin's final decision. It may differ from the interviewer's recommendation."""
+    """Admin's final decision."""
 
     decision: Literal["selected", "not_selected"]
 

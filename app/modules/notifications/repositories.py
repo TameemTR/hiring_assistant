@@ -22,7 +22,7 @@ class NotificationRepository:
         subject: str,
         body: str,
     ) -> bool:
-        """Insert unless this dedupe_key exists already. True if a new row was created."""
+        """Insert if the dedupe_key is new. True if inserted."""
         stmt = (
             pg_insert(EmailOutbox)
             .values(
@@ -42,7 +42,7 @@ class NotificationRepository:
         return (await self.session.execute(stmt)).scalar_one_or_none() is not None
 
     async def lock_pending(self, limit: int) -> Sequence[EmailOutbox]:
-        """Rows other workers are not handling right now: two runs never send the same email."""
+        """Pending rows, locked (skip locked)."""
         result = await self.session.execute(
             select(EmailOutbox)
             .where(EmailOutbox.status == EmailStatus.PENDING)

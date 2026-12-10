@@ -8,7 +8,7 @@ from app.db.base import Base, TimeStampMixin
 
 
 class TermsAcceptance(Base, TimeStampMixin):
-    """The terms and conditions form of one selected applicant: a personal expiring link and the response."""
+    """Terms form of a selected applicant."""
 
     __tablename__ = "terms_acceptances"
 
@@ -23,11 +23,11 @@ class TermsAcceptance(Base, TimeStampMixin):
 
 
 class Interview(Base, TimeStampMixin):
-    """One applicant's interview. One row per applicant; one HR calendar, so one row per time slot."""
+    """One applicant's interview."""
 
     __tablename__ = "interviews"
     __table_args__ = (
-        # Two interviews can never take the same slot, even if two admins approve at the same moment.
+        # one interview per slot
         UniqueConstraint("scheduled_at", name="uq_interview_slot"),
         CheckConstraint("rating IS NULL OR rating BETWEEN 1 AND 5", name="interview_rating_range"),
     )
@@ -42,7 +42,7 @@ class Interview(Base, TimeStampMixin):
     provider: Mapped[str] = mapped_column(String(20))  # "mock" or "google"
     calendar_event_id: Mapped[str] = mapped_column(String(200))
     meet_link: Mapped[str] = mapped_column(String(300))
-    # Set when the guests were invited and the Meet link was emailed (12 hours before, or at once if later).
+    # set when the Meet link was sent
     link_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Interviewer feedback (recruiter or admin) ...

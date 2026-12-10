@@ -1,8 +1,8 @@
-"""Words used after the final decision: the terms text and the three emails."""
+"""Terms text and the decision emails."""
 
 TERMS_VALID_DAYS = 7  # the terms link works this long
 
-# Sample text for demonstration. A real company replaces it with its own terms.
+# sample text, replace with real terms
 TERMS_TEXT = (
     "Terms and conditions of employment (sample text for demonstration)\n\n"
     "1. The offer depends on the documents you gave us being true and complete.\n"

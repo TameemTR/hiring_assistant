@@ -16,7 +16,7 @@ class InterviewRepository:
         self.session = session
 
     async def passed_applications(self, job_id: uuid.UUID) -> Sequence[Application]:
-        """Applicants of this job who submitted the MCQ and reached the pass mark, best score first."""
+        """Applicants who passed the MCQ, best score first."""
         result = await self.session.execute(
             select(Application)
             .join(ExamAttempt, ExamAttempt.application_id == Application.id)
@@ -45,8 +45,7 @@ class InterviewRepository:
         return [(start, end) for start, end in result.all()]
 
     async def due_for_link(self, now: datetime, horizon: datetime) -> Sequence[tuple[Interview, Application, Job]]:
-        """Interviews that start before `horizon`, have not ended and have not had their Meet link sent.
-        Rows are locked (skip locked), so two runs at the same time never pick the same interview."""
+        """Upcoming interviews without a Meet link yet (rows locked)."""
         result = await self.session.execute(
             select(Interview, Application, Job)
             .join(Application, Application.id == Interview.application_id)
@@ -62,7 +61,7 @@ class InterviewRepository:
         return [(i, a, j) for i, a, j in result.all()]
 
     async def get_for_update(self, interview_id: uuid.UUID) -> tuple[Interview, Application] | None:
-        """One interview with its applicant, row locked so two people cannot save at the same moment."""
+        """One interview, row locked."""
         result = await self.session.execute(
             select(Interview, Application)
             .join(Application, Application.id == Interview.application_id)

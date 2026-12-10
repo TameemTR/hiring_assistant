@@ -56,7 +56,7 @@ def parse_topic_split(raw: str | None) -> dict[str, int] | None:
 def pick_questions(
     bank: list[ParsedQuestion], total: int, topic_split: dict[str, int] | None
 ) -> set[int]:
-    """Choose which questions go into the exam (their positions). Plain code, no AI."""
+    """Pick the exam questions (by code, no AI)."""
     if not topic_split:
         if total > len(bank):
             raise InvalidInputError(f"The PDF has {len(bank)} questions, fewer than the {total} asked for.")
@@ -212,18 +212,14 @@ def exam_link_email_body(name: str, job: Job, exam: Exam, link: str) -> str:
 
 
 class ExamLinkService:
-    """Creates each shortlisted applicant's one attempt and queues the personal link email."""
+    """Make attempts and queue link emails."""
 
     def __init__(self, exams: ExamRepository, notifications: NotificationService) -> None:
         self.exams = exams
         self.notifications = notifications
 
     async def queue_links(self, now: datetime | None = None) -> int:
-        """Safe to run twice: an applicant who has an attempt is never picked again.
-
-        The attempt and the email are made in one transaction, so a failure leaves neither.
-        The raw token exists only inside the email text; the database keeps its hash.
-        """
+        """Safe to run twice. Attempt + email in one transaction, only the token hash is saved."""
         now = now or datetime.now(UTC)
         base = get_settings().PUBLIC_BASE_URL.rstrip("/")
         queued = 0
@@ -253,7 +249,7 @@ class ExamLinkService:
         return queued
 
 
-# ---------------------------------------------------------------- applicant side
+# ---- applicant side
 
 GRACE = timedelta(seconds=30)  # network delay allowed after the timer ends
 
@@ -284,7 +280,7 @@ def attempt_state(attempt: ExamAttempt, exam: Exam, job: Job, now: datetime) -> 
 
 
 class ExamTakingService:
-    """What an applicant can do with the personal link. Grading is done here, by code."""
+    """Applicant side of the exam. Graded by code."""
 
     def __init__(self, exams: ExamRepository) -> None:
         self.exams = exams
@@ -292,7 +288,7 @@ class ExamTakingService:
     async def _context(self, token: str, *, lock: bool = False):
         context = await self.exams.attempt_context(hash_link_token(token), lock=lock) if len(token) <= 200 else None
         if context is None:
-            # The same answer for a wrong token and an old one: nothing to learn by guessing.
+            # same 404 for wrong and old tokens
             raise NotFoundError("This test link is not valid.")
         return context
 
@@ -331,7 +327,7 @@ class ExamTakingService:
         )
 
     async def start(self, token: str, now: datetime | None = None) -> StartedExam:
-        """Begin the attempt. Calling it again (a page refresh) returns the same questions and the same end time."""
+        """Start the attempt. A refresh gets the same questions and end time."""
         now = now or datetime.now(UTC)
         attempt, exam, job, _ = await self._context(token, lock=True)
         state = attempt_state(attempt, exam, job, now)
@@ -352,7 +348,7 @@ class ExamTakingService:
         return self._started_payload(attempt, exam, questions, now)
 
     async def submit(self, token: str, answers: dict[str, int], now: datetime | None = None) -> SubmitReceipt:
-        """One submission only. After the time is over nothing is graded: the attempt is closed with 0."""
+        """Submit once. Too late = closed with 0."""
         now = now or datetime.now(UTC)
         attempt, exam, job, _ = await self._context(token, lock=True)
         state = attempt_state(attempt, exam, job, now)

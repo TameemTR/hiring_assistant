@@ -11,7 +11,7 @@ router = APIRouter(prefix="/posts", tags=["linkedin posts"])
 
 @router.post("/jobs/{job_id}/draft", response_model=PostResponse, status_code=status.HTTP_201_CREATED)
 async def draft_post(job_id: uuid.UUID, service: JobPostServiceDep, _admin: AdminUser):
-    """The AI writes a LinkedIn post with the application link. Nothing is posted yet."""
+    """AI drafts a LinkedIn post. Nothing is posted yet."""
     return await service.draft(job_id)
 
 
@@ -28,7 +28,7 @@ async def edit_post(job_id: uuid.UUID, data: PostEdit, service: JobPostServiceDe
 
 @router.post("/jobs/{job_id}/share", response_model=PostResponse)
 async def share_post(job_id: uuid.UUID, service: JobPostServiceDep, _admin: AdminUser):
-    """Post the reviewed draft to the connected LinkedIn profile (mock mode for now)."""
+    """Post the draft to LinkedIn (mock for now)."""
     return await service.share(job_id)
 
 

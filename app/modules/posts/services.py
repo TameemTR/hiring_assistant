@@ -4,8 +4,8 @@ from datetime import UTC, datetime
 from app.core.config import get_settings
 from app.core.exceptions import ConflictError, InvalidInputError, NotFoundError
 from app.integrations.linkedin.base import LinkedInPoster
-from app.integrations.llm.base import LLMClient, LLMError
-from app.integrations.llm.prompts import LINKEDIN_POST_SYSTEM_PROMPT
+from app.integrations.llm.base import LLM, LLMError, run_chain
+from app.integrations.llm.prompts import LINKEDIN_POST_PROMPT
 from app.modules.jobs.models import Job, JobStatus
 from app.modules.jobs.repositories import JobRepository
 from app.modules.posts.models import JobPost, PostStatus
@@ -19,7 +19,7 @@ def apply_url(job_id: uuid.UUID) -> str:
 
 def build_prompt(job: Job, link: str) -> str:
     skills = ", ".join(job.required_skills) or "not listed"
-    # Job text is written by the admin, but it is still kept inside tags and treated as data.
+    # job text stays inside tags, treated as data
     return (
         "<job>\n"
         f"Title: {job.title}\nCompany: {job.company}\nLocation: {job.location}\n"
@@ -31,7 +31,7 @@ def build_prompt(job: Job, link: str) -> str:
 
 
 def with_link(text: str, link: str) -> str:
-    """The apply link must be in the post; add it if the model left it out, and stay within LinkedIn's limit."""
+    """Make sure the apply link is there and the post fits LinkedIn's limit."""
     text = text.strip()
     if link not in text:
         text = f"{text}\n\nApply here: {link}"
@@ -43,7 +43,7 @@ def with_link(text: str, link: str) -> str:
 
 class JobPostService:
     def __init__(
-        self, posts: JobPostRepository, jobs: JobRepository, llm: LLMClient, poster: LinkedInPoster
+        self, posts: JobPostRepository, jobs: JobRepository, llm: LLM, poster: LinkedInPoster
     ) -> None:
         self.posts = posts
         self.jobs = jobs
@@ -69,7 +69,7 @@ class JobPostService:
         return self._response(post)
 
     async def draft(self, job_id: uuid.UUID) -> PostResponse:
-        """The AI writes a post with the application link. The admin reviews it before anything is posted."""
+        """AI writes a draft with the apply link. Admin reviews it before posting."""
         job = await self._job(job_id)
         if job.status != JobStatus.PUBLISHED:
             raise ConflictError("Publish the job first: the post links to its application form.")
@@ -79,13 +79,11 @@ class JobPostService:
             raise ConflictError("This job is already posted. Repost the job first to write a new post.")
 
         link = apply_url(job.id)
-        response = await self.llm.complete(
-            instructions=LINKEDIN_POST_SYSTEM_PROMPT,
-            input_items=[{"role": "user", "content": build_prompt(job, link)}],
-        )
-        if not response.text.strip():
+        chain = LINKEDIN_POST_PROMPT | self.llm.chat
+        message = await run_chain(chain, {"job_block": build_prompt(job, link)})
+        if not message.text.strip():
             raise LLMError()
-        text = with_link(response.text, link)
+        text = with_link(message.text, link)
 
         if post is None:
             post = await self.posts.add(JobPost(job_id=job.id, text=text, drafted_by=self.llm.provider))
@@ -115,7 +113,7 @@ class JobPostService:
         return self._response(await self.posts.save(post))
 
     async def share(self, job_id: uuid.UUID) -> PostResponse:
-        """Post the reviewed draft to the connected LinkedIn profile (mock for now)."""
+        """Post the draft to LinkedIn (mock for now)."""
         post = await self._draft_for_update(job_id)
         post.post_url = await self.poster.share(text=post.text)
         post.posted_via = self.poster.provider

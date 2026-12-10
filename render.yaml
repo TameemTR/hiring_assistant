@@ -1,6 +1,5 @@
-# Render Blueprint: creates the database and the API. Secrets marked "sync: false" are
-# typed in the Render dashboard and are never stored in this repository.
-# Render cannot run the local embedding service on the free plan, so it uses OpenAI embeddings.
+# Render Blueprint. "sync: false" secrets are typed in the dashboard.
+# Free plan can't run the embedder, so embeddings use OpenAI.
 databases:
   - name: hiring-assistant-db
     plan: free

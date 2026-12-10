@@ -1,4 +1,4 @@
-"""MCP over HTTP (/mcp). Only logged-in staff may use it, because it returns applicant data."""
+"""MCP over HTTP (/mcp), staff only."""
 
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.datastructures import Headers
@@ -15,7 +15,7 @@ STAFF_ROLES = {UserRole.ADMIN, UserRole.RECRUITER}
 
 
 class RequireStaffToken:
-    """Check the JWT and read the role from the database before MCP sees the request."""
+    """Check JWT and role before MCP gets the request."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -36,8 +36,8 @@ mcp_http_app = RequireStaffToken(
         streamable_http_path="/mcp",
         stateless_http=True,
         json_response=True,
-        # The default only accepts "localhost" as Host, which breaks a deployed server.
-        # Every request needs a Bearer token (no cookies), so DNS rebinding cannot use it.
+        # default only allows Host=localhost, breaks on Render
+        # safe because every request needs a Bearer token
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
 )

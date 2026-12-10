@@ -25,7 +25,7 @@ async def create_job(data: JobCreate, service: JobServiceDep, admin: AdminUser):
 
 @router.post("/process-due", response_model=list[DueJobResult])
 async def process_due_jobs(service: JobServiceDep, _admin: AdminUser):
-    """Run the deadline check now (it also runs by itself). Safe to call twice."""
+    """Run the deadline check now."""
     return await service.process_deadlines()
 
 

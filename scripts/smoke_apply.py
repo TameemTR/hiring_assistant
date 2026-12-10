@@ -1,7 +1,6 @@
-"""Smoke test for the public application form and CV upload.
+"""Smoke test: application form and CV upload.
 
-Usage: uv run python -m scripts.smoke_apply [base_url]    (default http://localhost:8002)
-Reads SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD from .env. Creates one job and deletes it at the end.
+Usage: uv run python -m scripts.smoke_apply [base_url]
 """
 
 import sys

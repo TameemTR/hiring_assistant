@@ -22,7 +22,7 @@ class CalendarEvent:
 
 
 class CalendarClient(Protocol):
-    """The HR calendar. A real Google Calendar client will follow the same shape."""
+    """HR calendar interface (Google Calendar later)."""
 
     provider: str
 
@@ -33,7 +33,7 @@ class CalendarClient(Protocol):
     async def create_event(
         self, *, title: str, start: datetime, end: datetime, description: str
     ) -> CalendarEvent:
-        """Create the event with a Meet link and NO guests: nobody is invited, so the link is not shared early."""
+        """Create the event with a Meet link but no guests yet."""
         ...
 
     async def add_guests(self, event_id: str, emails: list[str]) -> None:

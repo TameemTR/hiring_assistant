@@ -1,9 +1,6 @@
-"""Smoke test for step 10: the admin approves applicants who passed the MCQ and each gets an interview slot.
+"""Smoke test: interviews, feedback, decision and terms.
 
-Usage: docker compose up -d, then
-    uv run python -m scripts.smoke_interviews [base_url]    (default http://localhost:8002)
-No AI and no real calendar are used (mock calendar, mock email). Moves times with SQL in the db container
-and deletes its job at the end.
+Usage: uv run python -m scripts.smoke_interviews [base_url]
 """
 
 import subprocess

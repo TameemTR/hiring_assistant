@@ -52,7 +52,7 @@ class OverrideRequest(BaseModel):
 
 class ShortlistRequest(BaseModel):
     application_ids: list[uuid.UUID] = Field(min_length=1, max_length=50)
-    # The MCQ date told to the shortlisted applicants (must include a time zone, e.g. +06:00).
+    # MCQ start, with time zone (e.g. +06:00)
     mcq_starts_at: datetime
 
     @field_validator("mcq_starts_at")

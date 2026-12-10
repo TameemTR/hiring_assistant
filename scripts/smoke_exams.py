@@ -1,8 +1,6 @@
-"""Smoke test for the admin side of the MCQ (question PDF, pattern, preview, approve, delete).
+"""Smoke test: MCQ setup (admin side).
 
-Usage: docker compose up -d, then
-    uv run python -m scripts.smoke_exams [base_url]    (default http://localhost:8002)
-No AI is used. Creates two jobs and deletes them at the end (their exams go with them).
+Usage: uv run python -m scripts.smoke_exams [base_url]
 """
 
 import json
@@ -36,7 +34,7 @@ def read_env() -> dict[str, str]:
 
 
 def psql(env: dict[str, str], sql: str) -> str:
-    """Run SQL in the db container (the API cannot move times or statuses, a test must)."""
+    """Run SQL in the db container."""
     out = subprocess.run(
         ["docker", "compose", "exec", "-T", "db", "psql", "-U", env["DB_USER"], "-d", env["DB_NAME"], "-t", "-A", "-c", sql],
         check=True,
@@ -47,7 +45,7 @@ def psql(env: dict[str, str], sql: str) -> str:
 
 
 def bank_lines() -> list[str]:
-    """5 Python questions and 4 SQL questions, two options each (short, so they fit the sample page)."""
+    """5 Python and 4 SQL questions."""
     lines, number = [], 1
     for topic, count in (("Python", 5), ("SQL", 4)):
         lines.append(f"Topic: {topic}")

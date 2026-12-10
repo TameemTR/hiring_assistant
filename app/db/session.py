@@ -18,7 +18,7 @@ engine = create_async_engine(
     pool_size=5,
     max_overflow=10,
     pool_pre_ping=True,
-    # own schema first, public second (the pgvector type lives in public)
+    # own schema first, then public (pgvector lives there)
     connect_args={"server_settings": {"search_path": f"{settings.DB_SCHEMA},public"}},
 )
 

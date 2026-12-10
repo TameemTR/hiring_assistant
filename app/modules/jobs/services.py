@@ -51,7 +51,7 @@ class JobService:
             if other and other.id != job.id:
                 raise ConflictError("This company already has a job with this title.")
 
-        # Publishing again after "awaiting decision" (a repost) starts a new application window.
+        # a repost starts a new window
         reposting = job.status == JobStatus.AWAITING_DECISION
         if changes.get("status") == JobStatus.PUBLISHED and (job.published_at is None or reposting):
             job.published_at = datetime.now(UTC)
@@ -64,10 +64,7 @@ class JobService:
         await self.jobs.delete(job)
 
     async def extend(self, job_id: uuid.UUID, extra_days: int) -> Job:
-        """Give applicants more time and reopen the job.
-
-        The new deadline is extra_days after the later of the old deadline and now.
-        """
+        """Add days and reopen the job."""
         job = await self.get(job_id)
         if job.status not in (JobStatus.PUBLISHED, JobStatus.AWAITING_DECISION):
             raise ConflictError("Only a published job can be extended.")
@@ -85,11 +82,7 @@ class JobService:
         return await self.jobs.save(job)
 
     async def process_deadlines(self, now: datetime | None = None) -> Sequence[DueJobResult]:  # not list[...]: this class has a method named list
-        """Decide what happens to every published job whose deadline has passed.
-
-        Enough applications: screening starts. Too few: the admin decides (extend or repost).
-        Safe to run twice: a job that was handled is no longer "published".
-        """
+        """Past deadline: enough applications -> screening, too few -> admin decides."""
         now = now or datetime.now(UTC)
         results = []
         for job in await self.jobs.lock_published():

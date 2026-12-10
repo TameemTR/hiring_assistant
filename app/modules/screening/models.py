@@ -8,7 +8,7 @@ from app.db.base import Base, TimeStampMixin
 
 
 class ScreeningResult(Base, TimeStampMixin):
-    """The AI's opinion of one application, plus the admin's optional override."""
+    """AI score of one application + admin override."""
 
     __tablename__ = "screening_results"
     __table_args__ = (
@@ -20,7 +20,7 @@ class ScreeningResult(Base, TimeStampMixin):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    # unique: one result per application, so running twice never duplicates
+    # one result per application
     application_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("applications.id", ondelete="CASCADE"), unique=True
     )

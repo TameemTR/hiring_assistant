@@ -48,7 +48,7 @@ async def apply(
     phone: Annotated[str | None, Form(max_length=30)] = None,
 ):
     """Apply with a PDF CV (up to 2 MB). The same email can apply once per job."""
-    # Read one byte past the limit: enough to know it is too big.
+    # read 1 extra byte to catch too-big files
     data = await cv.read(MAX_CV_BYTES + 1)
     application, job = await service.submit(
         job_id,

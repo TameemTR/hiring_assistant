@@ -1,8 +1,6 @@
-"""Smoke test for step 4: the AI drafts a LinkedIn post with the form link, the admin reviews and posts it.
+"""Smoke test: LinkedIn post draft and posting (mock).
 
-Usage: docker compose up -d, then
-    uv run python -m scripts.smoke_posts [base_url]    (default http://localhost:8002)
-Run with LLM_PROVIDER=mock (no API cost). LinkedIn is always mock for now. Deletes its job at the end.
+Usage: uv run python -m scripts.smoke_posts [base_url]   (LLM_PROVIDER=mock)
 """
 
 import sys
@@ -98,7 +96,7 @@ def main() -> None:
         check("edit after posting -> 409", client.patch(url, headers=admin, json={"text": new_text}).status_code, 409)
         check("draft again in the same window -> 409", client.post(f"{url}/draft", headers=admin).status_code, 409)
 
-        # Repost: the deadline passed with too few applications, the admin publishes the job again.
+        # repost after too few applications
         client.patch(f"/jobs/{job_id}", headers=admin, json={"status": "awaiting_decision"})
         client.patch(f"/jobs/{job_id}", headers=admin, json={"status": "published"})
         r = client.post(f"{url}/draft", headers=admin)
