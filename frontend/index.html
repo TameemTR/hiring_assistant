@@ -166,6 +166,15 @@ async function run(button, action) {
   finally { if (button) button.disabled = false; }
 }
 
+// A button that shows a panel when clicked and hides it when clicked again.
+// The button looks active whenever its panel has content, even if another button opened it.
+function panelButton(label, box, load) {
+  const button = el("button", { textContent: label });
+  new MutationObserver(() => button.classList.toggle("active", box.hasChildNodes())).observe(box, { childList: true });
+  button.onclick = () => (box.hasChildNodes() ? box.replaceChildren() : run(button, load));
+  return button;
+}
+
 function onSubmit(selector, action) {
   $(selector).addEventListener("submit", (event) => {
     event.preventDefault();
@@ -217,7 +226,7 @@ function jobCard(job) {
       el("p", { className: "muted", textContent: "Skills: " + job.required_skills.join(", ") })));
   const applicantsBox = el("div");
   const extras = el("div", { className: "row" });
-  extras.append(el("button", { textContent: "Applications", onclick: (e) => run(e.target, () => showApplications(job, applicantsBox)) }));
+  extras.append(panelButton("Applications", applicantsBox, () => showApplications(job, applicantsBox)));
   if (job.status === "published") {
     extras.append(el("button", { textContent: "Copy application link", onclick: () => {
       const link = `${location.origin}/ui/apply.html?job=${job.id}`;
@@ -227,7 +236,7 @@ function jobCard(job) {
   const screeningBox = el("div");
   const isAdmin = user.role === "admin";
   if (job.status === "screening") {
-    extras.append(el("button", { textContent: "Screening results", onclick: (e) => run(e.target, () => showScreening(job, screeningBox)) }));
+    extras.append(panelButton("Screening results", screeningBox, () => showScreening(job, screeningBox)));
     if (isAdmin) {
       extras.append(el("button", { className: "primary", textContent: "Run screening", onclick: (e) => run(e.target, async () => {
         const r = await api(`/screening/jobs/${job.id}/run`, { method: "POST" });
@@ -251,12 +260,12 @@ function jobCard(job) {
   }
   const postBox = el("div");
   if (job.status !== "draft") {
-    extras.append(el("button", { textContent: "LinkedIn post", onclick: (e) => run(e.target, () => showPost(job, postBox)) }));
+    extras.append(panelButton("LinkedIn post", postBox, () => showPost(job, postBox)));
   }
   const examBox = el("div");
-  extras.append(el("button", { textContent: isAdmin ? "MCQ exam" : "MCQ results", onclick: (e) => run(e.target, () => showExam(job, examBox)) }));
+  extras.append(panelButton(isAdmin ? "MCQ exam" : "MCQ results", examBox, () => showExam(job, examBox)));
   const interviewBox = el("div");
-  extras.append(el("button", { textContent: "Interviews", onclick: (e) => run(e.target, () => showInterviews(job, interviewBox)) }));
+  extras.append(panelButton("Interviews", interviewBox, () => showInterviews(job, interviewBox)));
   card.append(extras, applicantsBox, postBox, screeningBox, examBox, interviewBox);
   if (user.role !== "admin") return card;
 
