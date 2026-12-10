@@ -11,6 +11,9 @@ class ApplicationStatus(str, enum.Enum):
     SUBMITTED = "submitted"
     SCREENED = "screened"
     SHORTLISTED = "shortlisted"
+    INTERVIEW_SCHEDULED = "interview_scheduled"
+    SELECTED = "selected"
+    NOT_SELECTED = "not_selected"
     REJECTED = "rejected"
     HIRED = "hired"
 

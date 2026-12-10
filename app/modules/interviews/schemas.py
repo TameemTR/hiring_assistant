@@ -1,0 +1,49 @@
+import uuid
+from datetime import UTC, datetime
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class ApproveRequest(BaseModel):
+    """Approve these applicants (who passed the MCQ) for an interview. One slot is found for each."""
+
+    application_ids: list[uuid.UUID] = Field(min_length=1, max_length=50)
+    # Do not schedule earlier than this (must include a time zone). Default: 24 hours from now.
+    not_before: datetime | None = None
+
+    @field_validator("not_before")
+    @classmethod
+    def _needs_timezone(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("not_before needs a time zone, for example +06:00")
+        return value.astimezone(UTC) if value else None
+
+
+class InterviewResponse(BaseModel):
+    interview_id: uuid.UUID
+    application_id: uuid.UUID
+    applicant_name: str
+    applicant_email: str
+    scheduled_at: datetime
+    ends_at: datetime
+    meet_link: str
+    provider: str
+    link_sent_at: datetime | None
+    feedback: str | None
+    rating: int | None
+    recommendation: str | None
+    feedback_at: datetime | None
+    decision: str | None
+    decided_at: datetime | None
+
+
+class InterviewListResponse(BaseModel):
+    job_id: uuid.UUID
+    items: list[InterviewResponse]
+
+
+class ApproveResult(BaseModel):
+    scheduled: int
+    already_scheduled: int
+    emails_queued: int
+    items: list[InterviewResponse]

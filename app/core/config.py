@@ -32,6 +32,10 @@ class Settings(BaseSettings):
     # Address applicants can reach; used in the personal MCQ link emails.
     PUBLIC_BASE_URL: str = "http://localhost:8002"
 
+    # Interviews: the HR person who gets the Meet link, and how long an interview is.
+    HR_EMAIL: str = "recruiter@padmasoft.example.com"
+    INTERVIEW_MINUTES: int = 30
+
     # LLM. "mock" needs no key (development/tests); "openai" needs LLM_API_KEY.
     LLM_PROVIDER: Literal["mock", "openai"] = "mock"
     LLM_API_KEY: SecretStr | None = None

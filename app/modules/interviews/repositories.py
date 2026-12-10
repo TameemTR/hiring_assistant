@@ -1,0 +1,58 @@
+import uuid
+from collections.abc import Sequence
+from datetime import datetime
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.modules.applications.models import Application, ApplicationStatus
+from app.modules.exams.models import Exam, ExamAttempt
+from app.modules.interviews.models import Interview
+
+
+class InterviewRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    async def passed_applications(self, job_id: uuid.UUID) -> Sequence[Application]:
+        """Applicants of this job who submitted the MCQ and reached the pass mark, best score first."""
+        result = await self.session.execute(
+            select(Application)
+            .join(ExamAttempt, ExamAttempt.application_id == Application.id)
+            .join(Exam, Exam.id == ExamAttempt.exam_id)
+            .where(
+                Exam.job_id == job_id,
+                ExamAttempt.submitted_at.is_not(None),
+                ExamAttempt.passed.is_(True),
+                Application.status.in_([ApplicationStatus.SHORTLISTED, ApplicationStatus.INTERVIEW_SCHEDULED]),
+            )
+            .order_by(ExamAttempt.percent.desc(), Application.created_at, Application.id)
+        )
+        return result.scalars().all()
+
+    async def existing_for(self, application_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+        result = await self.session.execute(
+            select(Interview.application_id).where(Interview.application_id.in_(application_ids))
+        )
+        return set(result.scalars().all())
+
+    async def busy_slots(self, after: datetime) -> list[tuple[datetime, datetime]]:
+        """Slots already given to interviews (of every job: HR has one calendar)."""
+        result = await self.session.execute(
+            select(Interview.scheduled_at, Interview.ends_at).where(Interview.ends_at > after)
+        )
+        return [(start, end) for start, end in result.all()]
+
+    async def add(self, interview: Interview) -> Interview:
+        self.session.add(interview)
+        await self.session.flush()
+        return interview
+
+    async def list_for_job(self, job_id: uuid.UUID) -> Sequence[tuple[Interview, Application]]:
+        result = await self.session.execute(
+            select(Interview, Application)
+            .join(Application, Application.id == Interview.application_id)
+            .where(Interview.job_id == job_id)
+            .order_by(Interview.scheduled_at)
+        )
+        return [(i, a) for i, a in result.all()]

@@ -1,0 +1,203 @@
+"""Smoke test for step 10: the admin approves applicants who passed the MCQ and each gets an interview slot.
+
+Usage: docker compose up -d, then
+    uv run python -m scripts.smoke_interviews [base_url]    (default http://localhost:8002)
+No AI and no real calendar are used (mock calendar, mock email). Moves times with SQL in the db container
+and deletes its job at the end.
+"""
+
+import subprocess
+import sys
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+
+from scripts.sample_pdf import make_pdf
+
+BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8002").rstrip("/") + "/api/v1"
+DHAKA = timezone(timedelta(hours=6))
+failures = 0
+
+
+def check(name: str, got, expected) -> None:
+    global failures
+    ok = got == expected
+    failures += not ok
+    print(f"{'PASS' if ok else 'FAIL'}  {name:62} expected {expected!r} got {got!r}")
+
+
+def read_env() -> dict[str, str]:
+    values = {}
+    for line in Path(".env").read_text().splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            key, _, value = line.partition("=")
+            values[key.strip()] = value.strip().strip('"')
+    return values
+
+
+def bank_lines() -> list[str]:
+    lines = ["Topic: Python"]
+    for number in range(1, 6):
+        lines += [f"{number}. Smoke question {number}?", "A) wrong", "B) right", "Answer: B"]
+    return lines
+
+
+def main() -> None:
+    env = read_env()
+    schema = env.get("DB_SCHEMA", "hiring_assistant")
+    client = httpx.Client(base_url=BASE, timeout=60)
+
+    def psql(sql: str) -> str:
+        out = subprocess.run(
+            ["docker", "compose", "exec", "-T", "db", "psql", "-U", env["DB_USER"], "-d", env["DB_NAME"], "-t", "-A", "-c", sql],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return out.stdout.strip()
+
+    def login(email: str, password: str) -> dict[str, str]:
+        token = client.post("/auth/login", data={"username": email, "password": password}).json()["access_token"]
+        return {"Authorization": f"Bearer {token}"}
+
+    admin = login(env["SEED_ADMIN_EMAIL"], env["SEED_ADMIN_PASSWORD"])
+    recruiter = login(env["SEED_RECRUITER_EMAIL"], env["SEED_RECRUITER_PASSWORD"])
+
+    job = client.post(
+        "/jobs",
+        headers=admin,
+        json={
+            "title": f"Interview Test {uuid.uuid4().hex[:5]}",
+            "company": "Smoke Test Ltd",
+            "location": "Dhaka",
+            "description": "A job used only to test interview scheduling.",
+            "required_skills": ["Python"],
+            "mcq_pass_mark": 60,
+        },
+    ).json()["id"]
+
+    try:
+        client.patch(f"/jobs/{job}", headers=admin, json={"status": "published"})
+        client.post(
+            f"/exams/jobs/{job}",
+            headers=admin,
+            data={"total_questions": "5", "duration_minutes": "30", "window_minutes": "90"},
+            files={"question_pdf": ("q.pdf", make_pdf(bank_lines()), "application/pdf")},
+        )
+        client.post(f"/exams/jobs/{job}/approve", headers=admin)
+
+        people = {}
+        for name in ("Aisha", "Bilal", "Chitra", "Dipu"):
+            r = client.post(
+                f"/public/jobs/{job}/applications",
+                data={"full_name": f"{name} Test", "email": f"{name.lower()}-{uuid.uuid4().hex[:4]}@example.com"},
+                files={"cv": ("cv.pdf", make_pdf(["Python developer.", "Five years of work."]), "application/pdf")},
+            )
+            people[name] = r.json()["application_id"]
+        ids = ",".join(f"'{i}'" for i in people.values())
+        psql(f"update {schema}.applications set status='shortlisted' where id in ({ids})")
+        psql(f"update {schema}.jobs set mcq_starts_at = now() + interval '30 minutes' where id = '{job}'")
+        client.post("/exams/send-links", headers=admin)
+        psql(f"update {schema}.jobs set mcq_starts_at = now() - interval '5 minutes' where id = '{job}'")
+
+        tokens = {}
+        for name, app_id in people.items():
+            body = psql(f"select body from {schema}.email_outbox where application_id = '{app_id}' and kind = 'exam_link'")
+            tokens[name] = body.split("token=")[1].split()[0]
+
+        def take(name: str, wanted: str) -> None:
+            started = client.post(f"/public/exams/{tokens[name]}/start").json()
+            answers = {q["id"]: q["options"].index(wanted) for q in started["questions"]}
+            client.post(f"/public/exams/{tokens[name]}/submit", json={"answers": answers})
+
+        take("Aisha", "right")   # 100 %, passed
+        take("Bilal", "right")   # 100 %, passed
+        take("Chitra", "wrong")  # 0 %, failed
+        # Dipu never took the test.
+
+        approve_url = f"/interviews/jobs/{job}/approve"
+        ok_ids = [people["Aisha"], people["Bilal"]]
+
+        # ---- who may do this
+        check("approve needs a login", client.post(approve_url, json={"application_ids": ok_ids}).status_code, 401)
+        check("a recruiter cannot approve", client.post(approve_url, headers=recruiter, json={"application_ids": ok_ids}).status_code, 403)
+        check("list needs a login", client.get(f"/interviews/jobs/{job}").status_code, 401)
+
+        # ---- bad input
+        check("empty list is refused", client.post(approve_url, headers=admin, json={"application_ids": []}).status_code, 422)
+        check("not_before without time zone is refused", client.post(approve_url, headers=admin, json={"application_ids": ok_ids, "not_before": "2030-01-01T10:00:00"}).status_code, 422)
+        check("unknown job", client.post(f"/interviews/jobs/{uuid.uuid4()}/approve", headers=admin, json={"application_ids": ok_ids}).status_code, 404)
+        check("applicant who failed is refused", client.post(approve_url, headers=admin, json={"application_ids": [people["Chitra"]]}).status_code, 422)
+        check("applicant who never took the test is refused", client.post(approve_url, headers=admin, json={"application_ids": [people["Dipu"]]}).status_code, 422)
+        check("a random id is refused", client.post(approve_url, headers=admin, json={"application_ids": [str(uuid.uuid4())]}).status_code, 422)
+        check("nothing was scheduled by the refused calls", int(psql(f"select count(*) from {schema}.interviews where job_id = '{job}'")), 0)
+
+        # ---- approve the two who passed
+        first = client.post(approve_url, headers=admin, json={"application_ids": ok_ids})
+        check("approve works", first.status_code, 200)
+        body = first.json()
+        check("two scheduled, two emails", (body["scheduled"], body["already_scheduled"], body["emails_queued"]), (2, 0, 2))
+        items = body["items"]
+        check("two interviews returned", len(items), 2)
+        starts = [datetime.fromisoformat(i["scheduled_at"]) for i in items]
+        ends = [datetime.fromisoformat(i["ends_at"]) for i in items]
+        now = datetime.now(timezone.utc)
+        check("all are at least 23 hours away", all(s - now > timedelta(hours=23) for s in starts), True)
+        check("slots are 30 minutes long", {(e - s).seconds // 60 for s, e in zip(starts, ends)}, {30})
+        local = [s.astimezone(DHAKA) for s in starts]
+        check("inside working hours (10:00-17:00)", all(10 <= t.hour < 17 and (t.hour, t.minute) <= (16, 30) for t in local), True)
+        check("never on Friday or Saturday", all(t.weekday() not in (4, 5) for t in local), True)
+        check("never in the 13:00-14:00 busy hour", all(t.hour != 13 for t in local), True)
+        ordered = sorted(zip(starts, ends))
+        check("the two slots do not overlap", ordered[0][1] <= ordered[1][0], True)
+        check("every interview has a labelled mock Meet link", all(i["meet_link"] and i["provider"] == "mock" and "MOCK" in i["meet_link"] for i in items), True)
+        check("Meet link is not sent yet", {i["link_sent_at"] for i in items}, {None})
+        check("no feedback or decision yet", {(i["feedback"], i["decision"]) for i in items}, {(None, None)})
+
+        # ---- emails: date only, never the Meet link
+        mails = psql(f"select body from {schema}.email_outbox where kind = 'interview_scheduled' and application_id in ({ids})").splitlines()
+        check("two interview emails in the outbox", int(psql(f"select count(*) from {schema}.email_outbox where kind = 'interview_scheduled' and application_id in ({ids})")), 2)
+        check("the email does not contain the Meet link", "meet.example.com" in " ".join(mails), False)
+        check("the email says the link comes 12 hours before", "12 hours" in " ".join(mails), True)
+        check("application status is interview_scheduled", psql(f"select string_agg(distinct status, ',') from {schema}.applications where id in ('{ok_ids[0]}','{ok_ids[1]}')"), "interview_scheduled")
+        check("the others keep their status", psql(f"select string_agg(distinct status, ',') from {schema}.applications where id in ('{people['Chitra']}','{people['Dipu']}')"), "shortlisted")
+
+        # ---- twice is safe
+        second = client.post(approve_url, headers=admin, json={"application_ids": ok_ids}).json()
+        check("approving again does nothing", (second["scheduled"], second["already_scheduled"], second["emails_queued"]), (0, 2, 0))
+        check("still two interviews and two emails", (
+            int(psql(f"select count(*) from {schema}.interviews where job_id = '{job}'")),
+            int(psql(f"select count(*) from {schema}.email_outbox where kind = 'interview_scheduled' and application_id in ({ids})")),
+        ), (2, 2))
+
+        # ---- list
+        listing = client.get(f"/interviews/jobs/{job}", headers=recruiter)
+        check("a recruiter can read the list", listing.status_code, 200)
+        listed = [datetime.fromisoformat(i["scheduled_at"]) for i in listing.json()["items"]]
+        check("list is in time order and has the same slots", listed, sorted(starts))
+
+        # ---- slot collision: another approval must not take a used slot
+        extra = client.post(
+            f"/public/jobs/{job}/applications",
+            data={"full_name": "Eshan Test", "email": f"eshan-{uuid.uuid4().hex[:4]}@example.com"},
+            files={"cv": ("cv.pdf", make_pdf(["Python developer.", "Five years of work."]), "application/pdf")},
+        ).json()["application_id"]
+        psql(f"update {schema}.applications set status='shortlisted' where id = '{extra}'")
+        client.post("/exams/send-links", headers=admin)
+        body = psql(f"select body from {schema}.email_outbox where application_id = '{extra}' and kind = 'exam_link'")
+        token = body.split("token=")[1].split()[0]
+        started = client.post(f"/public/exams/{token}/start").json()
+        client.post(f"/public/exams/{token}/submit", json={"answers": {q["id"]: q["options"].index("right") for q in started["questions"]}})
+        third = client.post(approve_url, headers=admin, json={"application_ids": [extra]}).json()
+        new_start = datetime.fromisoformat(third["items"][0]["scheduled_at"])
+        check("a later approval gets a slot nobody else has", new_start not in starts, True)
+    finally:
+        check("cleanup: delete the test job", client.delete(f"/jobs/{job}", headers=admin).status_code, 204)
+
+    print(f"\n{'ALL PASSED' if not failures else f'{failures} FAILED'}")
+    sys.exit(1 if failures else 0)
+
+
+main()
