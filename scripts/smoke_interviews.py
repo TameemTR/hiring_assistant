@@ -193,6 +193,53 @@ def main() -> None:
         third = client.post(approve_url, headers=admin, json={"application_ids": [extra]}).json()
         new_start = datetime.fromisoformat(third["items"][0]["scheduled_at"])
         check("a later approval gets a slot nobody else has", new_start not in starts, True)
+
+        # ---- step (g): the Meet link, 12 hours before
+        hr_email = env.get("HR_EMAIL", "recruiter@padmasoft.example.com")
+        link_url = "/interviews/send-links"
+
+        def link_mails(app_id: str, kind: str) -> int:
+            return int(psql(f"select count(*) from {schema}.email_outbox where application_id = '{app_id}' and kind = '{kind}'"))
+
+        def link_sent(app_id: str) -> bool:
+            return psql(f"select link_sent_at is not null from {schema}.interviews where application_id = '{app_id}'") == "t"
+
+        check("send-links needs a login", client.post(link_url).status_code, 401)
+        check("a recruiter cannot run send-links", client.post(link_url, headers=recruiter).status_code, 403)
+
+        every = [people["Aisha"], people["Bilal"], extra]
+        client.post(link_url, headers=admin)
+        check("interviews more than 12 hours away get no link yet", (sum(link_mails(a, "interview_link") for a in every), any(link_sent(a) for a in every)), (0, False))
+
+        # Aisha: 6 hours away -> link goes out now (to her and to HR)
+        psql(f"update {schema}.interviews set scheduled_at = now() + interval '6 hours', ends_at = now() + interval '6 hours 30 minutes' where application_id = '{people['Aisha']}'")
+        sent_now = client.post(link_url, headers=admin)
+        check("send-links works for an admin", (sent_now.status_code, sent_now.json()["queued"] >= 1), (200, True))
+        check("Aisha got the link email, HR got one too", (link_mails(people["Aisha"], "interview_link"), link_mails(people["Aisha"], "interview_link_hr")), (1, 1))
+        check("Aisha's interview is marked as sent", link_sent(people["Aisha"]), True)
+        check("Bilal (more than 12 hours away) is untouched", (link_mails(people["Bilal"], "interview_link"), link_sent(people["Bilal"])), (0, False))
+        to_applicant = psql(f"select to_email from {schema}.email_outbox where application_id = '{people['Aisha']}' and kind = 'interview_link'")
+        to_hr = psql(f"select to_email from {schema}.email_outbox where application_id = '{people['Aisha']}' and kind = 'interview_link_hr'")
+        check("the applicant email goes to the applicant", to_applicant.startswith("aisha-"), True)
+        check("the HR email goes to HR_EMAIL", to_hr, hr_email)
+        check("the link email contains the Meet link", "meet.example.com" in psql(f"select body from {schema}.email_outbox where application_id = '{people['Aisha']}' and kind = 'interview_link'"), True)
+
+        client.post(link_url, headers=admin)
+        check("running again sends nothing twice", (link_mails(people["Aisha"], "interview_link"), link_mails(people["Aisha"], "interview_link_hr")), (1, 1))
+
+        # Bilal: 11 hours away -> now inside the 12 hour window
+        psql(f"update {schema}.interviews set scheduled_at = now() + interval '11 hours', ends_at = now() + interval '11 hours 30 minutes' where application_id = '{people['Bilal']}'")
+        client.post(link_url, headers=admin)
+        check("Bilal gets the link inside the 12 hour window", (link_mails(people["Bilal"], "interview_link"), link_sent(people["Bilal"])), (1, True))
+
+        # Eshan: the interview is already over -> no link
+        psql(f"update {schema}.interviews set scheduled_at = now() - interval '3 hours', ends_at = now() - interval '2 hours 30 minutes' where application_id = '{extra}'")
+        client.post(link_url, headers=admin)
+        check("an interview that is already over gets no link", (link_mails(extra, "interview_link"), link_sent(extra)), (0, False))
+
+        # The emails really go out (mock sender)
+        client.post("/notifications/send-pending", headers=admin)
+        check("the link emails are sent", psql(f"select string_agg(distinct status, ',') from {schema}.email_outbox where kind in ('interview_link','interview_link_hr') and application_id in ('{people['Aisha']}','{people['Bilal']}')"), "sent")
     finally:
         check("cleanup: delete the test job", client.delete(f"/jobs/{job}", headers=admin).status_code, 204)
 

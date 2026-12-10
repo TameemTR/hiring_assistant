@@ -3,8 +3,8 @@ import uuid
 from fastapi import APIRouter
 
 from app.modules.auth.dependencies import AdminUser, StaffUser
-from app.modules.interviews.dependencies import InterviewServiceDep
-from app.modules.interviews.schemas import ApproveRequest, ApproveResult, InterviewListResponse
+from app.modules.interviews.dependencies import InterviewLinkServiceDep, InterviewServiceDep
+from app.modules.interviews.schemas import ApproveRequest, ApproveResult, InterviewListResponse, LinkRunResult
 
 router = APIRouter(prefix="/interviews", tags=["interviews"])
 
@@ -15,6 +15,13 @@ async def approve_for_interview(
 ):
     """Approve applicants who passed the MCQ. Each gets a free slot in the HR calendar and an email with the date."""
     return await service.approve(job_id, data.application_ids, data.not_before)
+
+
+@router.post("/send-links", response_model=LinkRunResult)
+async def send_interview_links(service: InterviewLinkServiceDep, _admin: AdminUser):
+    """Run now (for demos): interviews starting within 12 hours get their guests invited and the Meet link emailed.
+    Safe to run twice. The background loop does the same on its own."""
+    return LinkRunResult(queued=await service.send_links())
 
 
 @router.get("/jobs/{job_id}", response_model=InterviewListResponse)

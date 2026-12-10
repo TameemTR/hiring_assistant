@@ -42,6 +42,10 @@ class InterviewListResponse(BaseModel):
     items: list[InterviewResponse]
 
 
+class LinkRunResult(BaseModel):
+    queued: int  # interviews whose Meet link emails were queued in this run
+
+
 class ApproveResult(BaseModel):
     scheduled: int
     already_scheduled: int

@@ -1,8 +1,9 @@
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
 from app.core.exceptions import ConflictError, InvalidInputError, NotFoundError
-from app.integrations.calendar.base import CalendarClient
+from app.integrations.calendar.base import CalendarClient, CalendarError
 from app.integrations.calendar.slots import DHAKA, find_free_slot
 from app.modules.applications.models import Application, ApplicationStatus
 from app.core.config import get_settings
@@ -19,6 +20,9 @@ from app.modules.notifications.services import NotificationService
 
 DEFAULT_LEAD = timedelta(hours=24)  # the first interview is at least this far away unless the admin says otherwise
 SEARCH_WINDOW = timedelta(days=31)
+LINK_LEAD = timedelta(hours=12)  # the Meet link goes out this long before the interview
+
+logger = logging.getLogger("uvicorn.error")
 
 
 def when_text(value: datetime) -> str:
@@ -35,6 +39,28 @@ def interview_scheduled_body(name: str, job: Job, interview: Interview) -> str:
         "You will receive the Google Meet link by email 12 hours before the interview. "
         "If this time does not work for you, please reply to this email as soon as you can.\n\n"
         f"Best regards,\n{job.company} Hiring Team"
+    )
+
+
+def meet_link_body_applicant(name: str, job: Job, interview: Interview) -> str:
+    return (
+        f"Dear {name},\n\n"
+        f"Your online interview for {job.title} at {job.company} is coming up.\n\n"
+        f"When: {when_text(interview.scheduled_at)} (Bangladesh time).\n"
+        f"Google Meet link: {interview.meet_link}\n\n"
+        "Please join a few minutes early and keep your CV and a working microphone and camera ready. "
+        "Please do not share this link with anyone else.\n\n"
+        f"Best regards,\n{job.company} Hiring Team"
+    )
+
+
+def meet_link_body_hr(application: Application, job: Job, interview: Interview) -> str:
+    return (
+        f"Interview reminder for {job.title} at {job.company}.\n\n"
+        f"Applicant: {application.full_name}\n"
+        f"When: {when_text(interview.scheduled_at)} (Bangladesh time).\n"
+        f"Google Meet link: {interview.meet_link}\n\n"
+        "After the interview, please record your feedback and recommendation in the app."
     )
 
 
@@ -142,3 +168,48 @@ class InterviewService:
             emails_queued=queued,
             items=[i for i in listing.items if i.application_id in set(chosen)],
         )
+
+
+class InterviewLinkService:
+    """12 hours before an interview: invite the guests to the calendar event (which is when the Meet link
+    becomes visible to them) and email the link to the applicant and to HR."""
+
+    def __init__(
+        self, interviews: InterviewRepository, calendar: CalendarClient, notifications: NotificationService
+    ) -> None:
+        self.interviews = interviews
+        self.calendar = calendar
+        self.notifications = notifications
+
+    async def send_links(self, now: datetime | None = None) -> int:
+        """Safe to run twice: an interview whose link_sent_at is set is never picked again, rows are locked,
+        and both emails have dedupe keys. An interview less than 12 hours away is handled at once.
+        If the calendar fails, the interview is left alone and the next run tries again."""
+        now = now or datetime.now(UTC)
+        hr_email = get_settings().HR_EMAIL
+        done = 0
+        for interview, application, job in await self.interviews.due_for_link(now, now + LINK_LEAD):
+            try:
+                await self.calendar.add_guests(interview.calendar_event_id, [application.email, hr_email])
+            except CalendarError:
+                logger.exception("could not invite guests for interview %s", interview.id)
+                continue
+            await self.notifications.queue(
+                application_id=application.id,
+                kind="interview_link",
+                dedupe_key=f"interview_link:{application.id}",
+                to_email=application.email,
+                subject=f"Your interview link for {job.title} at {job.company}",
+                body=meet_link_body_applicant(application.full_name, job, interview),
+            )
+            await self.notifications.queue(
+                application_id=application.id,
+                kind="interview_link_hr",
+                dedupe_key=f"interview_link_hr:{interview.id}",
+                to_email=hr_email,
+                subject=f"Interview with {application.full_name} for {job.title}",
+                body=meet_link_body_hr(application, job, interview),
+            )
+            interview.link_sent_at = now
+            done += 1
+        return done

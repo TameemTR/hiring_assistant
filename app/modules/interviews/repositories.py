@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.applications.models import Application, ApplicationStatus
 from app.modules.exams.models import Exam, ExamAttempt
 from app.modules.interviews.models import Interview
+from app.modules.jobs.models import Job
 
 
 class InterviewRepository:
@@ -42,6 +43,23 @@ class InterviewRepository:
             select(Interview.scheduled_at, Interview.ends_at).where(Interview.ends_at > after)
         )
         return [(start, end) for start, end in result.all()]
+
+    async def due_for_link(self, now: datetime, horizon: datetime) -> Sequence[tuple[Interview, Application, Job]]:
+        """Interviews that start before `horizon`, have not ended and have not had their Meet link sent.
+        Rows are locked (skip locked), so two runs at the same time never pick the same interview."""
+        result = await self.session.execute(
+            select(Interview, Application, Job)
+            .join(Application, Application.id == Interview.application_id)
+            .join(Job, Job.id == Interview.job_id)
+            .where(
+                Interview.link_sent_at.is_(None),
+                Interview.scheduled_at <= horizon,
+                Interview.ends_at > now,
+            )
+            .order_by(Interview.scheduled_at)
+            .with_for_update(of=Interview, skip_locked=True)
+        )
+        return [(i, a, j) for i, a, j in result.all()]
 
     async def add(self, interview: Interview) -> Interview:
         self.session.add(interview)
