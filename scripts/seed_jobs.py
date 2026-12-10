@@ -9,7 +9,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.config import get_settings
@@ -19,6 +19,11 @@ from app.modules.auth.models import User, UserRole
 from app.modules.jobs.models import Job
 
 DATA_DIR = Path(__file__).parent / "data"
+
+# The first demo data mixed three companies. The system serves one company, so older databases
+# get those jobs moved to the one company. Does nothing on a fresh database.
+DEMO_COMPANY = "Padma Software Ltd"
+LEGACY_COMPANIES = ("Meghna Digital", "Surma Tech Agency")
 
 
 async def main() -> None:
@@ -36,6 +41,15 @@ async def main() -> None:
             raise SystemExit("Admin not found. Run: uv run python -m scripts.seed_users")
 
         job_rows = [{**row, "created_by": admin_id} for row in jobs]
+        already_there = select(Job.title).where(Job.company == DEMO_COMPANY)
+        moved = (
+            await session.execute(
+                update(Job)
+                .where(Job.company.in_(LEGACY_COMPANIES), Job.title.not_in(already_there))
+                .values(company=DEMO_COMPANY)
+                .returning(Job.title)
+            )
+        ).scalars().all()
         inserted_jobs = (
             await session.execute(
                 insert(Job)
@@ -67,6 +81,7 @@ async def main() -> None:
         total_jobs = await session.scalar(select(func.count()).select_from(Job))
 
     print(
+        f"Moved {len(moved)} old demo jobs to {DEMO_COMPANY}. "
         f"Inserted {len(inserted_jobs)} new jobs and {len(inserted_apps)} new applications. "
         f"Total jobs: {total_jobs}."
     )
