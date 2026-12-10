@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.applications.models import Application, ApplicationStatus
 from app.modules.exams.models import Exam, ExamAttempt
-from app.modules.interviews.models import Interview
+from app.modules.interviews.models import Interview, TermsAcceptance
 from app.modules.jobs.models import Job
 
 
@@ -71,6 +71,33 @@ class InterviewRepository:
         )
         row = result.first()
         return (row[0], row[1]) if row else None
+
+    async def add_terms(self, terms: TermsAcceptance) -> TermsAcceptance:
+        self.session.add(terms)
+        await self.session.flush()
+        return terms
+
+    async def terms_for(self, application_ids: list[uuid.UUID]) -> dict[uuid.UUID, TermsAcceptance]:
+        if not application_ids:
+            return {}
+        result = await self.session.execute(
+            select(TermsAcceptance).where(TermsAcceptance.application_id.in_(application_ids))
+        )
+        return {t.application_id: t for t in result.scalars().all()}
+
+    async def terms_context(
+        self, token_hash: str, *, lock: bool = False
+    ) -> tuple[TermsAcceptance, Application, Job] | None:
+        stmt = (
+            select(TermsAcceptance, Application, Job)
+            .join(Application, Application.id == TermsAcceptance.application_id)
+            .join(Job, Job.id == Application.job_id)
+            .where(TermsAcceptance.token_hash == token_hash)
+        )
+        if lock:
+            stmt = stmt.with_for_update(of=TermsAcceptance)
+        row = (await self.session.execute(stmt)).first()
+        return (row[0], row[1], row[2]) if row else None
 
     async def add(self, interview: Interview) -> Interview:
         self.session.add(interview)

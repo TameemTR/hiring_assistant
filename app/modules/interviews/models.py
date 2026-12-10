@@ -7,6 +7,21 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, TimeStampMixin
 
 
+class TermsAcceptance(Base, TimeStampMixin):
+    """The terms and conditions form of one selected applicant: a personal expiring link and the response."""
+
+    __tablename__ = "terms_acceptances"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    application_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("applications.id", ondelete="CASCADE"), unique=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)  # the raw token exists only in the email
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    signed_name: Mapped[str | None] = mapped_column(String(200), nullable=True)  # the name typed as a signature
+
+
 class Interview(Base, TimeStampMixin):
     """One applicant's interview. One row per applicant; one HR calendar, so one row per time slot."""
 

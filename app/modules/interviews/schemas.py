@@ -42,6 +42,37 @@ class DecisionRequest(BaseModel):
     decision: Literal["selected", "not_selected"]
 
 
+class PublicTermsInfo(BaseModel):
+    """What the applicant sees on the terms page."""
+
+    state: Literal["pending", "accepted", "expired"]
+    message: str
+    applicant_name: str
+    job_title: str
+    company: str
+    terms_text: str
+    expires_at: datetime
+    accepted_at: datetime | None
+
+
+class AcceptTermsRequest(BaseModel):
+    full_name: str = Field(min_length=2, max_length=200)  # typed as the signature
+    agree: Literal[True]  # the box must be ticked
+
+    @field_validator("full_name")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("full_name must have at least 2 characters")
+        return value
+
+
+class AcceptReceipt(BaseModel):
+    accepted_at: datetime
+    message: str
+
+
 class InterviewResponse(BaseModel):
     interview_id: uuid.UUID
     application_id: uuid.UUID
@@ -58,6 +89,9 @@ class InterviewResponse(BaseModel):
     feedback_at: datetime | None
     decision: str | None
     decided_at: datetime | None
+    # Only for selected applicants: pending, accepted or expired.
+    terms_status: str | None = None
+    terms_accepted_at: datetime | None = None
 
 
 class InterviewListResponse(BaseModel):

@@ -6,7 +6,7 @@ from app.db.session import SessionDep
 from app.integrations.calendar.base import CalendarClient
 from app.integrations.calendar.factory import get_calendar_client
 from app.modules.interviews.repositories import InterviewRepository
-from app.modules.interviews.services import InterviewLinkService, InterviewService
+from app.modules.interviews.services import InterviewLinkService, InterviewService, TermsService
 from app.modules.jobs.dependencies import get_job_repository
 from app.modules.jobs.repositories import JobRepository
 from app.modules.notifications.dependencies import get_notification_service
@@ -38,3 +38,12 @@ def get_interview_link_service(
 
 
 InterviewLinkServiceDep = Annotated[InterviewLinkService, Depends(get_interview_link_service)]
+
+
+def get_terms_service(
+    interviews: Annotated[InterviewRepository, Depends(get_interview_repository)],
+) -> TermsService:
+    return TermsService(interviews)
+
+
+TermsServiceDep = Annotated[TermsService, Depends(get_terms_service)]

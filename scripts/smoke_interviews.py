@@ -293,6 +293,59 @@ def main() -> None:
         check("Aisha is untouched", (app_status(people["Aisha"]), decide(aisha_i, admin, "selected").status_code), ("interview_scheduled", 409))
         listed_after = {i["application_id"]: i for i in client.get(f"/interviews/jobs/{job}", headers=recruiter).json()["items"]}
         check("the list shows feedback and decisions", (listed_after[extra]["decision"], listed_after[people["Bilal"]]["decision"], listed_after[people["Aisha"]]["decision"]), ("selected", "not_selected", None))
+
+        # ---- step (i): result emails and the terms form
+        def mails(app_id: str, kind: str) -> int:
+            return int(psql(f"select count(*) from {schema}.email_outbox where application_id = '{app_id}' and kind = '{kind}'"))
+
+        def mail_body(app_id: str, kind: str) -> str:
+            return psql(f"select body from {schema}.email_outbox where application_id = '{app_id}' and kind = '{kind}'")
+
+        check("selected applicant got one congratulations email", mails(extra, "interview_selected"), 1)
+        check("the congratulations email has the terms link", "/ui/terms.html?token=" in mail_body(extra, "interview_selected"), True)
+        check("rejected applicant got one thank-you email", mails(people["Bilal"], "interview_not_selected"), 1)
+        check("the thank-you email has no link and no promise", ("token=" in mail_body(people["Bilal"], "interview_not_selected"), "selected for" in mail_body(people["Bilal"], "interview_not_selected")), (False, False))
+        check("nobody else got a result email", (mails(people["Aisha"], "interview_selected"), mails(people["Aisha"], "interview_not_selected"), mails(extra, "interview_not_selected"), mails(people["Bilal"], "interview_selected")), (0, 0, 0, 0))
+        check("a rejected applicant gets no terms form", int(psql(f"select count(*) from {schema}.terms_acceptances where application_id = '{people['Bilal']}'")), 0)
+
+        terms_token = mail_body(extra, "interview_selected").split("token=")[1].split()[0]
+        check("only a hash of the token is stored", psql(f"select token_hash from {schema}.terms_acceptances where application_id = '{extra}'") not in ("", terms_token), True)
+        listed_terms = {i["application_id"]: i for i in client.get(f"/interviews/jobs/{job}", headers=recruiter).json()["items"]}
+        check("the list shows terms status pending for the selected one only", (listed_terms[extra]["terms_status"], listed_terms[people["Bilal"]]["terms_status"], listed_terms[people["Aisha"]]["terms_status"]), ("pending", None, None))
+
+        check("unknown terms token", client.get("/public/terms/not-a-real-token").status_code, 404)
+        check("very long terms token", client.get("/public/terms/" + "a" * 500).status_code, 404)
+        check("unknown token cannot accept", client.post("/public/terms/nope/accept", json={"full_name": "Eshan Test", "agree": True}).status_code, 404)
+        page = client.get(f"/public/terms/{terms_token}")
+        check("the terms page opens without login", (page.status_code, page.json()["state"], page.json()["applicant_name"]), (200, "pending", "Eshan Test"))
+        check("the page shows the terms text", "Terms and conditions" in page.json()["terms_text"], True)
+        check("the page shows no private data", {"email", "applicant_email", "score", "feedback", "rating"} & set(page.json()), set())
+
+        # expired link
+        psql(f"update {schema}.terms_acceptances set expires_at = now() - interval '1 minute' where application_id = '{extra}'")
+        check("an expired link is shown as expired", client.get(f"/public/terms/{terms_token}").json()["state"], "expired")
+        check("an expired link cannot accept", client.post(f"/public/terms/{terms_token}/accept", json={"full_name": "Eshan Test", "agree": True}).status_code, 409)
+        check("the list shows expired", {i["application_id"]: i for i in client.get(f"/interviews/jobs/{job}", headers=recruiter).json()["items"]}[extra]["terms_status"], "expired")
+        psql(f"update {schema}.terms_acceptances set expires_at = now() + interval '7 days' where application_id = '{extra}'")
+
+        # bad answers
+        accept_url = f"/public/terms/{terms_token}/accept"
+        check("the box must be ticked", client.post(accept_url, json={"full_name": "Eshan Test", "agree": False}).status_code, 422)
+        check("the box is required", client.post(accept_url, json={"full_name": "Eshan Test"}).status_code, 422)
+        check("a name is required", client.post(accept_url, json={"full_name": " ", "agree": True}).status_code, 422)
+        check("nothing was saved by the bad answers", psql(f"select accepted_at is null from {schema}.terms_acceptances where application_id = '{extra}'"), "t")
+
+        accepted = client.post(accept_url, json={"full_name": "  Eshan Test  ", "agree": True})
+        check("the applicant accepts", (accepted.status_code, accepted.json()["accepted_at"] is not None), (200, True))
+        check("the typed name is saved", psql(f"select signed_name from {schema}.terms_acceptances where application_id = '{extra}'"), "Eshan Test")
+        check("accepting twice is refused", client.post(accept_url, json={"full_name": "Someone Else", "agree": True}).status_code, 409)
+        check("the first answer is kept", psql(f"select signed_name from {schema}.terms_acceptances where application_id = '{extra}'"), "Eshan Test")
+        check("the page now shows accepted", client.get(f"/public/terms/{terms_token}").json()["state"], "accepted")
+        done_item = {i["application_id"]: i for i in client.get(f"/interviews/jobs/{job}", headers=recruiter).json()["items"]}[extra]
+        check("the list shows accepted with the time", (done_item["terms_status"], done_item["terms_accepted_at"] is not None), ("accepted", True))
+
+        client.post("/notifications/send-pending", headers=admin)
+        check("the result emails are sent", psql(f"select string_agg(distinct status, ',') from {schema}.email_outbox where kind in ('interview_selected','interview_not_selected') and application_id in ('{extra}','{people['Bilal']}')"), "sent")
     finally:
         check("cleanup: delete the test job", client.delete(f"/jobs/{job}", headers=admin).status_code, 204)
 

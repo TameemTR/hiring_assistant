@@ -3,17 +3,27 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from app.core.exceptions import ConflictError, InvalidInputError, NotFoundError
+from app.core.security import hash_link_token, new_link_token
 from app.integrations.calendar.base import CalendarClient, CalendarError
 from app.integrations.calendar.slots import DHAKA, find_free_slot
 from app.modules.applications.models import Application, ApplicationStatus
 from app.core.config import get_settings
-from app.modules.interviews.models import Interview
+from app.modules.interviews.models import Interview, TermsAcceptance
 from app.modules.interviews.repositories import InterviewRepository
 from app.modules.interviews.schemas import (
+    AcceptReceipt,
+    AcceptTermsRequest,
     ApproveResult,
     FeedbackRequest,
     InterviewListResponse,
     InterviewResponse,
+    PublicTermsInfo,
+)
+from app.modules.interviews.terms import (
+    TERMS_TEXT,
+    TERMS_VALID_DAYS,
+    not_selected_body,
+    selected_body,
 )
 from app.modules.jobs.models import Job
 from app.modules.jobs.repositories import JobRepository
@@ -65,8 +75,18 @@ def meet_link_body_hr(application: Application, job: Job, interview: Interview) 
     )
 
 
-def to_response(interview: Interview, application: Application) -> InterviewResponse:
+def terms_state(terms: TermsAcceptance, now: datetime) -> str:
+    if terms.accepted_at is not None:
+        return "accepted"
+    return "expired" if terms.expires_at <= now else "pending"
+
+
+def to_response(
+    interview: Interview, application: Application, terms: TermsAcceptance | None = None
+) -> InterviewResponse:
     return InterviewResponse(
+        terms_status=terms_state(terms, datetime.now(UTC)) if terms else None,
+        terms_accepted_at=terms.accepted_at if terms else None,
         interview_id=interview.id,
         application_id=application.id,
         applicant_name=application.full_name,
@@ -107,7 +127,8 @@ class InterviewService:
     async def list_interviews(self, job_id: uuid.UUID) -> InterviewListResponse:
         job = await self._job(job_id)
         rows = await self.interviews.list_for_job(job.id)
-        return InterviewListResponse(job_id=job.id, items=[to_response(i, a) for i, a in rows])
+        terms = await self.interviews.terms_for([a.id for _, a in rows])
+        return InterviewListResponse(job_id=job.id, items=[to_response(i, a, terms.get(a.id)) for i, a in rows])
 
     async def _locked(self, interview_id: uuid.UUID) -> tuple[Interview, Application]:
         row = await self.interviews.get_for_update(interview_id)
@@ -135,7 +156,8 @@ class InterviewService:
 
     async def decide(self, interview_id: uuid.UUID, user_id: uuid.UUID, decision: str) -> InterviewResponse:
         """The admin confirms: selected or not selected. Needs the interviewer's feedback first, and is final.
-        The congratulations / thank-you emails are queued in the next step."""
+        In the same transaction: selected gets a congratulations email with a personal terms link (7 days),
+        not selected gets a thank-you email."""
         interview, application = await self._locked(interview_id)
         if interview.decision is not None:
             raise ConflictError("The final decision for this applicant has already been made.")
@@ -144,10 +166,38 @@ class InterviewService:
         interview.decision = decision
         interview.decided_by = user_id
         interview.decided_at = datetime.now(UTC)
-        application.status = (
-            ApplicationStatus.SELECTED if decision == "selected" else ApplicationStatus.NOT_SELECTED
-        )
-        return to_response(interview, application)
+        job = await self._job(interview.job_id)
+        terms = None
+        if decision == "selected":
+            application.status = ApplicationStatus.SELECTED
+            token = new_link_token()
+            terms = await self.interviews.add_terms(
+                TermsAcceptance(
+                    application_id=application.id,
+                    token_hash=hash_link_token(token),
+                    expires_at=interview.decided_at + timedelta(days=TERMS_VALID_DAYS),
+                )
+            )
+            link = f"{get_settings().PUBLIC_BASE_URL.rstrip('/')}/ui/terms.html?token={token}"
+            await self.notifications.queue(
+                application_id=application.id,
+                kind="interview_selected",
+                dedupe_key=f"interview_selected:{application.id}",
+                to_email=application.email,
+                subject=f"Congratulations! You are selected for {job.title} at {job.company}",
+                body=selected_body(application.full_name, job.title, job.company, link, when_text(terms.expires_at)),
+            )
+        else:
+            application.status = ApplicationStatus.NOT_SELECTED
+            await self.notifications.queue(
+                application_id=application.id,
+                kind="interview_not_selected",
+                dedupe_key=f"interview_not_selected:{application.id}",
+                to_email=application.email,
+                subject=f"Your application for {job.title} at {job.company}",
+                body=not_selected_body(application.full_name, job.title, job.company),
+            )
+        return to_response(interview, application, terms)
 
     async def approve(
         self, job_id: uuid.UUID, application_ids: list[uuid.UUID], not_before: datetime | None
@@ -254,3 +304,51 @@ class InterviewLinkService:
             interview.link_sent_at = now
             done += 1
         return done
+
+
+TERMS_MESSAGES = {
+    "pending": "Please read the terms and conditions below, type your full name and tick the box to accept.",
+    "accepted": "You have accepted the terms and conditions. Thank you.",
+    "expired": "This link has expired. Please contact the hiring team.",
+}
+
+
+class TermsService:
+    """The public terms and conditions form. The personal link is the key; no login."""
+
+    def __init__(self, interviews: InterviewRepository) -> None:
+        self.interviews = interviews
+
+    async def _context(self, token: str, *, lock: bool = False):
+        row = await self.interviews.terms_context(hash_link_token(token), lock=lock) if len(token) <= 200 else None
+        if row is None:
+            # The same answer for a wrong token and an old one: nothing to learn by guessing.
+            raise NotFoundError("This link is not valid.")
+        return row
+
+    async def info(self, token: str, now: datetime | None = None) -> PublicTermsInfo:
+        terms, application, job = await self._context(token)
+        state = terms_state(terms, now or datetime.now(UTC))
+        return PublicTermsInfo(
+            state=state,
+            message=TERMS_MESSAGES[state],
+            applicant_name=application.full_name,
+            job_title=job.title,
+            company=job.company,
+            terms_text=TERMS_TEXT,
+            expires_at=terms.expires_at,
+            accepted_at=terms.accepted_at,
+        )
+
+    async def accept(self, token: str, data: AcceptTermsRequest, now: datetime | None = None) -> AcceptReceipt:
+        """One acceptance only; the answer is saved with the time and the typed name."""
+        now = now or datetime.now(UTC)
+        terms, _application, _job = await self._context(token, lock=True)
+        state = terms_state(terms, now)
+        if state == "accepted":
+            raise ConflictError("You have already accepted the terms and conditions.")
+        if state == "expired":
+            raise ConflictError(TERMS_MESSAGES["expired"])
+        terms.accepted_at = now
+        terms.signed_name = data.full_name
+        return AcceptReceipt(accepted_at=now, message=TERMS_MESSAGES["accepted"])

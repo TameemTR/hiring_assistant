@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Terms and conditions</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --ink:#1b2430; --muted:#667085; --line:#e3e6ea; --brand:#0f6e5c; --danger:#b42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  main { max-width:720px; margin:0 auto; padding:24px 16px 60px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin-bottom:14px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  .muted { color:var(--muted); font-size:13px; }
+  #terms { white-space:pre-wrap; overflow-wrap:anywhere; background:#fafbfc; border:1px solid var(--line); border-radius:8px; padding:12px; max-height:340px; overflow:auto; }
+  label { display:block; margin-top:14px; font-weight:600; }
+  input[type=text] { width:100%; margin-top:6px; padding:9px 10px; font:inherit; border:1px solid var(--line); border-radius:8px; }
+  .check { display:flex; gap:10px; align-items:flex-start; font-weight:400; }
+  button { font:inherit; margin-top:16px; padding:9px 18px; border:1px solid var(--brand); border-radius:8px; background:var(--brand); color:#fff; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:wait; }
+  #message { padding:10px 12px; border-radius:8px; margin:0 0 14px; }
+  #message.error { background:#fdecea; color:var(--danger); }
+  #message.ok { background:#e6f2ef; color:var(--brand); }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div id="message" role="status" hidden></div>
+
+  <div id="page" class="card" hidden>
+    <h1 id="title"></h1>
+    <div class="muted" id="meta"></div>
+    <p id="info"></p>
+    <div id="terms"></div>
+
+    <form id="form" hidden>
+      <label>Your full name (typed as your signature)
+        <input id="name" type="text" maxlength="200" autocomplete="name" required>
+      </label>
+      <label class="check"><input id="agree" type="checkbox"> <span>I have read the terms and conditions and I agree to them.</span></label>
+      <button id="send" type="submit">Accept</button>
+    </form>
+  </div>
+</main>
+
+<script>
+(function () {
+  var token = new URLSearchParams(location.search).get("token") || "";
+  var api = "/api/v1/public/terms/" + encodeURIComponent(token);
+  var box = document.getElementById("message");
+
+  function show(text, kind) {
+    box.textContent = text;
+    box.className = kind;
+    box.hidden = false;
+  }
+
+  function errorText(body, fallback) {
+    if (body && body.error && body.error.message) return body.error.message;
+    return fallback;
+  }
+
+  function render(info) {
+    document.getElementById("title").textContent = "Terms and conditions";
+    document.getElementById("meta").textContent = info.job_title + " at " + info.company;
+    document.getElementById("info").textContent = "Dear " + info.applicant_name + ", " + info.message;
+    document.getElementById("terms").textContent = info.terms_text;
+    document.getElementById("form").hidden = info.state !== "pending";
+    if (info.state === "accepted") show("Accepted. Thank you.", "ok");
+    if (info.state === "expired") show(info.message, "error");
+    document.getElementById("page").hidden = false;
+  }
+
+  async function load() {
+    if (!token) { show("This link is not valid.", "error"); return; }
+    try {
+      var res = await fetch(api);
+      var body = await res.json().catch(function () { return null; });
+      if (!res.ok) { show(errorText(body, "This link is not valid."), "error"); return; }
+      render(body);
+    } catch (e) {
+      show("Could not reach the server. Please try again.", "error");
+    }
+  }
+
+  document.getElementById("form").addEventListener("submit", async function (event) {
+    event.preventDefault();
+    var button = document.getElementById("send");
+    if (!document.getElementById("agree").checked) { show("Please tick the box to accept.", "error"); return; }
+    button.disabled = true;
+    try {
+      var res = await fetch(api + "/accept", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ full_name: document.getElementById("name").value, agree: true })
+      });
+      var body = await res.json().catch(function () { return null; });
+      if (!res.ok) { show(errorText(body, "Could not save your answer. Please check your name and try again."), "error"); button.disabled = false; return; }
+      document.getElementById("form").hidden = true;
+      show(body.message, "ok");
+    } catch (e) {
+      show("Could not reach the server. Please try again.", "error");
+      button.disabled = false;
+    }
+  });
+
+  load();
+})();
+</script>
+</body>
+</html>

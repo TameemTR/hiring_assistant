@@ -3,8 +3,10 @@ import uuid
 from fastapi import APIRouter
 
 from app.modules.auth.dependencies import AdminUser, StaffUser
-from app.modules.interviews.dependencies import InterviewLinkServiceDep, InterviewServiceDep
+from app.modules.interviews.dependencies import InterviewLinkServiceDep, InterviewServiceDep, TermsServiceDep
 from app.modules.interviews.schemas import (
+    AcceptReceipt,
+    AcceptTermsRequest,
     ApproveRequest,
     ApproveResult,
     DecisionRequest,
@@ -12,9 +14,11 @@ from app.modules.interviews.schemas import (
     InterviewListResponse,
     InterviewResponse,
     LinkRunResult,
+    PublicTermsInfo,
 )
 
 router = APIRouter(prefix="/interviews", tags=["interviews"])
+public_router = APIRouter(prefix="/public/terms", tags=["public terms"])
 
 
 @router.post("/jobs/{job_id}/approve", response_model=ApproveResult)
@@ -52,3 +56,15 @@ async def final_decision(
 async def list_interviews(job_id: uuid.UUID, service: InterviewServiceDep, _user: StaffUser):
     """Interviews of a job, in time order."""
     return await service.list_interviews(job_id)
+
+
+@public_router.get("/{token}", response_model=PublicTermsInfo)
+async def public_terms_info(token: str, service: TermsServiceDep):
+    """The terms page of a selected applicant. The personal link is the key."""
+    return await service.info(token)
+
+
+@public_router.post("/{token}/accept", response_model=AcceptReceipt)
+async def public_terms_accept(token: str, data: AcceptTermsRequest, service: TermsServiceDep):
+    """Accept the terms once. Saved with the time and the typed name."""
+    return await service.accept(token, data)
